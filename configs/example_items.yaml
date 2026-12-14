@@ -1,0 +1,24 @@
+defaults:
+  - tracking: local
+  - _self_
+
+name: example_items
+part: valid
+posterior_run: runs/keys4to8_posterior_d3/acc
+split_halves:
+  - [runs/keys4to8_criteria_d3/acc-q1-20260916-a, runs/keys4to8_criteria_d3/acc-q1-20260916-b]
+  - [runs/keys4to8_criteria_d3/acc-q1-20260917-a, runs/keys4to8_criteria_d3/acc-q1-20260917-b]
+  - [runs/keys4to8_criteria_d3/acc-q1-20260918-a, runs/keys4to8_criteria_d3/acc-q1-20260918-b]
+  - [runs/keys4to8_criteria_d3/acc-q1-20260919-a, runs/keys4to8_criteria_d3/acc-q1-20260919-b]
+  - [runs/keys4to8_criteria_d3/acc-q1-20260920-a, runs/keys4to8_criteria_d3/acc-q1-20260920-b]
+split_root: data/splits
+charts_root: data/charts
+runs_root: runs
+dsn: ${oc.env:DSN}
+# evaluate_gain.py run directories, each read at <dir>/<part>.
+model_runs:
+  - runs/keys4to8_gain_scratch_corpus_full_lr0.001-seed20261125
+  - runs/keys4to8_gain_scratch_corpus_full_lr0.001-seed20261126
+  - runs/keys4to8_gain_scratch_corpus_full_lr0.001-seed20261127
+summary_stats_run: runs/keys4to8_gain_stats
+calibrated_run: runs/keys4to8_gain_ceiling

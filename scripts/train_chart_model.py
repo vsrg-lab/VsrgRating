@@ -94,8 +94,8 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 	posterior = load_posterior(Path(cfg.posterior_run))
 	split_dir = Path(cfg.split_root) / posterior.dataset_name / posterior.tags["dataset_hash"]
 	items = load_items(posterior, split_dir, Path(cfg.charts_root), PARTS)
-	table = exclude_mapsets(
-		train_subset(items.table, cfg.subset.fraction, cfg.subset.draw), cfg.subset.exclude_mapsets
+	table = exclude_items(
+		train_subset(items.table, cfg.subset.fraction, cfg.subset.draw), cfg.subset.exclude_items
 	)
 	charts, split_chords = read_charts(Path(cfg.charts_root), table)
 	tokens = [tokenize(chart) for chart in charts]
@@ -110,7 +110,7 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 		"device": torch.cuda.get_device_name(device),
 		"subset_fraction": str(cfg.subset.fraction),
 		"subset_draw": str(cfg.subset.draw),
-		"subset_exclude": str(cfg.subset.exclude_mapsets),
+		"subset_exclude": str(cfg.subset.exclude_items),
 		"subset_mapsets": str(train.table["beatmapset_id"].n_unique()),
 		"subset_items": str(train.table.height),
 		"subset_cells": str(train.cells.n_cells),
@@ -219,13 +219,13 @@ def train_subset(table: pl.DataFrame, fraction: float, draw: int) -> pl.DataFram
 	return table.filter((pl.col("part") != "train") | pl.col("beatmapset_id").is_in(chosen))
 
 
-def exclude_mapsets(table: pl.DataFrame, path: str | None) -> pl.DataFrame:
-	"""`table` without the mapsets listed in the `beatmapset_id` column of the parquet at `path`."""
+def exclude_items(table: pl.DataFrame, path: str | None) -> pl.DataFrame:
+	"""`table` without the items listed in the `item_idx` column of the parquet at `path`."""
 	if path is None:
 		return table
 
-	excluded = pl.read_parquet(path)["beatmapset_id"]
-	return table.filter(~pl.col("beatmapset_id").is_in(excluded.implode()))
+	excluded = pl.read_parquet(path)["item_idx"]
+	return table.filter(~pl.col("item_idx").is_in(excluded.implode()))
 
 
 def _subset_order(set_id: int, draw: int) -> str:

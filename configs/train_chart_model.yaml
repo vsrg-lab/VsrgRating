@@ -11,6 +11,7 @@ scaler: null
 subset:
   fraction: 1.0
   draw: 0
+  exclude_mapsets: null
 model:
   kind: ???
   pretrained: null

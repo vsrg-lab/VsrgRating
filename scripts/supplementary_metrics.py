@@ -1,10 +1,13 @@
-"""Supplementary metrics beside the held-out log predictive density, for rows of
-`evaluate_gain.py` runs (one run per seed) on one part: per-response point errors and CRPS,
-item-parameter errors, the uncertainty of configuration differences, example items and chart
-lengths. Predictions put each person's fixed posterior N(m_p, C_p) through the CNRM, so
+"""Compare predicted item parameters with the IRT estimate, for rows of `evaluate_gain.py` runs
+(one run per seed) on one part: KL(IRT || prediction) of the response distributions, item-parameter
+errors, per-response point errors and CRPS, the uncertainty of configuration differences, example
+items and chart lengths.
+
+The KL sets each person's ability to the posterior mean m_p and leaves out its uncertainty C_p,
+which the held-out log predictive density of `evaluate_gain.py` integrates over. It averages over
+the persons who played the item. Point errors and CRPS put N(m_p, C_p) through the CNRM, so
 Y* ~ N(alpha . m_p + beta, sigma^2 + alpha' C_p alpha) and the response is G^{-1}(Y*) censored
-to [0, 1]. The headline metric integrates the exact posterior instead; these are approximations
-for reading, not for judging.
+to [0, 1].
 
 uv run --env-file .env scripts/supplementary_metrics.py +experiment=supplementary_full part=valid
 uv run --env-file .env scripts/supplementary_metrics.py +experiment=supplementary_full part=dev \
@@ -30,6 +33,7 @@ from vsrgrating.config import compose_config
 from vsrgrating.data import connect, mapset_folds
 from vsrgrating.encoder.inputs import tokenize
 from vsrgrating.encoder.network import Posterior, load_chart, load_items, load_posterior
+from vsrgrating.irt.cnrm.divergence import censored_normal_kl
 from vsrgrating.irt.cnrm.pspline import PSpline
 from vsrgrating.tracking import run_output, write_metrics
 
@@ -53,6 +57,7 @@ ERRORS = (
 	"median_rmse",
 	"median_medae",
 	"crps",
+	"kl",
 )
 THICK = 100
 BLOCKS = 30
@@ -69,7 +74,8 @@ GRID_TAIL = 600
 EXAMPLE_KEYS = (4, 7)
 EXAMPLES_PER_KIND = 3
 PERSON_BINS = 5
-TARGETS = ("d", "beta", "log_sigma", "alpha_norm")
+AXES = ("alpha_1", "alpha_2", "alpha_3")
+TARGETS = ("d", "beta", "log_sigma", "alpha_norm", *AXES)
 
 
 @dataclass(frozen=True)
@@ -98,11 +104,13 @@ class Seed:
 
 @dataclass(frozen=True)
 class Predicted:
-	"""Per response: predictive mean and median, and CRPS, all on the response scale."""
+	"""Per response: predictive mean and median and CRPS on the response scale, and the KL
+	divergence from the Oracle's response distribution."""
 
 	mean: np.ndarray
 	median: np.ndarray
 	crps: np.ndarray
+	kl: np.ndarray
 
 
 def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> None:
@@ -118,7 +126,7 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 	rows = read_rows(cfg.rows, part, items, transform)
 	grid = response_grid(transform)
 	predicted = {
-		name: [predict(seed, posterior, cells, transform, grid) for seed in seeds]
+		name: [predict(seed, rows[ORACLE][0], posterior, cells, transform, grid) for seed in seeds]
 		for name, seeds in rows.items()
 	}
 	print(f"predicted {len(predicted)} rows, {time.perf_counter() - start:.0f} s", flush=True)
@@ -127,13 +135,14 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 	full_fit = full_fit_difficulty(Path(cfg.full_fit_run), items)
 	mapset_block = mapset_folds(cells.mapset, cells.keys, _blocks(cells.mapset), BLOCK_SALT)
 	person_block = person_blocks(cells.person)
+	masks = column_masks(cfg.item_subsets, cells, items)
 
-	responses = response_table(rows, predicted, cells)
+	responses = response_table(rows, predicted, cells, masks)
 	summary = summary_table(responses)
 	item_errors = item_table(difficulty, items, full_fit)
 	noise = noise_table(cfg.split_halves, items)
 	uncertainty = uncertainty_table(
-		cfg, predicted, difficulty, cells, items, mapset_block, person_block
+		cfg, predicted, difficulty, cells, items, masks, mapset_block, person_block
 	)
 	buckets = bucket_table(rows, predicted, difficulty, cells, items)
 	lengths = length_table(cfg, posterior, items, part)
@@ -153,6 +162,7 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 		responses.write_parquet(out / "responses.parquet")
 		summary.write_parquet(out / "summary.parquet")
 		item_errors.write_parquet(out / "items.parquet")
+		item_kl_table(predicted, cells, items).write_parquet(out / "item_kl.parquet")
 		noise.write_parquet(out / "noise.parquet")
 		uncertainty.write_parquet(out / "uncertainty.parquet")
 		buckets.write_parquet(out / "buckets.parquet")
@@ -218,6 +228,25 @@ def part_cells(posterior: Posterior, items: pl.DataFrame, transform: PSpline) ->
 		keys=held["keys"].to_numpy(),
 		mapset=held["beatmapset_id"].to_numpy(),
 	)
+
+
+def column_masks(
+	item_subsets: Mapping[str, str], cells: Cells, items: pl.DataFrame
+) -> dict[str, np.ndarray]:
+	"""The responses of each key-mode column the part has, then of each parquet's `item_idx`
+	column."""
+	masks = {column: np.isin(cells.keys, keys) for column, keys in COLUMNS.items()}
+	masks = {column: mask for column, mask in masks.items() if mask.any()}
+
+	for name, path in item_subsets.items():
+		if name in COLUMNS:
+			raise ValueError(f"item subset {name} repeats a key-mode column")
+		listed = pl.read_parquet(path)["item_idx"].implode()
+		masks[name] = items["item_idx"].is_in(listed).to_numpy()[cells.row]
+		if not masks[name].any():
+			raise ValueError(f"item subset {name} ({path}) matches no responses")
+
+	return masks
 
 
 def read_rows(
@@ -286,12 +315,13 @@ def response_grid(transform: PSpline) -> tuple[np.ndarray, np.ndarray]:
 
 def predict(
 	seed: Seed,
+	oracle: Seed,
 	posterior: Posterior,
 	cells: Cells,
 	transform: PSpline,
 	grid: tuple[np.ndarray, np.ndarray],
 ) -> Predicted:
-	"""Mean, median and CRPS of every response's predictive distribution.
+	"""Mean, median and CRPS of every response's predictive distribution, and its KL from `oracle`.
 
 	F(u) = Phi((G(u) - mu) / s) on [0, 1), so the point masses Phi(-mu / s) at 0 and
 	1 - Phi((1 - mu) / s) at 1 enter as jumps. CRPS = int (1 - F)^2 - y + 2 int_0^y F."""
@@ -316,7 +346,16 @@ def predict(
 		below_y = cum[rows, ks] + (f[rows, ks] + f_y) / 2.0 * (cells.x[sl] - u[ks])
 		crps[sl] = np.trapezoid((1.0 - f) ** 2, u, axis=1) - cells.x[sl] + 2.0 * below_y
 
-	return Predicted(mean, median, crps)
+	kl = censored_normal_kl(*_at_mean(oracle, posterior, cells), *_at_mean(seed, posterior, cells))
+
+	return Predicted(mean, median, crps, kl)
+
+
+def _at_mean(seed: Seed, posterior: Posterior, cells: Cells) -> tuple[np.ndarray, np.ndarray]:
+	"""Each response's CNRM mean and SD with the person's ability at its posterior mean."""
+	theta = posterior.mu[cells.person]
+	mean = np.einsum("nd,nd->n", seed.alpha[cells.row], theta) + seed.beta[cells.row]
+	return mean, seed.sigma[cells.row]
 
 
 # --- response metrics -------------------------------------------------------------------------
@@ -324,7 +363,7 @@ def predict(
 
 def response_metrics(pred: Predicted, x: np.ndarray) -> dict[str, float]:
 	"""Point errors of the predictive mean and median and the mean CRPS, in percentage points;
-	`within_*` are percentages of responses."""
+	`within_*` are percentages of responses. `kl` is the mean over responses."""
 	out = {}
 	for name, point in (("mean", pred.mean), ("median", pred.median)):
 		error = 100.0 * (point - x)
@@ -335,30 +374,32 @@ def response_metrics(pred: Predicted, x: np.ndarray) -> dict[str, float]:
 		out[f"{name}_within1"] = float(100.0 * (size <= 1.0).mean())
 		out[f"{name}_within2"] = float(100.0 * (size <= 2.0).mean())
 	out["crps"] = float(100.0 * pred.crps.mean())
+	out["kl"] = float(pred.kl.mean())
 
 	return out
 
 
 def _subset(pred: Predicted, mask: np.ndarray) -> Predicted:
-	return Predicted(pred.mean[mask], pred.median[mask], pred.crps[mask])
+	return Predicted(pred.mean[mask], pred.median[mask], pred.crps[mask], pred.kl[mask])
 
 
 def response_table(
-	rows: Mapping[str, list[Seed]], predicted: Mapping[str, list[Predicted]], cells: Cells
+	rows: Mapping[str, list[Seed]],
+	predicted: Mapping[str, list[Predicted]],
+	cells: Cells,
+	masks: Mapping[str, np.ndarray],
 ) -> pl.DataFrame:
-	"""Per row, seed and column: every response metric, the elpd and the mean log predictive
-	density per response (copied from evaluate_gain.py's table)."""
+	"""Per row, seed and column: every response metric, and on the key-mode columns the elpd and
+	the mean log predictive density per response (copied from evaluate_gain.py's table)."""
 	records = []
 	for name, seeds in rows.items():
 		for s, (seed, pred) in enumerate(zip(seeds, predicted[name], strict=True)):
-			for column, keys in COLUMNS.items():
-				mask = np.isin(cells.keys, keys)
-				if not mask.any():
-					continue
+			for column, mask in masks.items():
 				values = response_metrics(_subset(pred, mask), cells.x[mask])
-				scored = seed.table.filter(pl.col("subset") == column).row(0, named=True)
-				values["elpd"] = float(scored["total"])
-				values["lpd_per_response"] = float(scored["per_cell"])
+				if column in COLUMNS:
+					scored = seed.table.filter(pl.col("subset") == column).row(0, named=True)
+					values["elpd"] = float(scored["total"])
+					values["lpd_per_response"] = float(scored["per_cell"])
 				records += [
 					{"row": name, "seed": s, "column": column, "metric": k, "value": v}
 					for k, v in values.items()
@@ -399,7 +440,36 @@ def item_targets(seed: Seed, transform: PSpline) -> dict[str, np.ndarray]:
 		"beta": seed.beta,
 		"log_sigma": np.log(seed.sigma),
 		"alpha_norm": norm,
+		**{axis: seed.alpha[:, k] for k, axis in enumerate(AXES)},
 	}
+
+
+def alpha_angle(a: Mapping[str, np.ndarray], b: Mapping[str, np.ndarray]) -> np.ndarray:
+	"""Degrees between two rows' alpha; meaningful only when both were fitted to the same fixed
+	abilities, which fix the axes."""
+	dot = np.sum([a[axis] * b[axis] for axis in AXES], axis=0)
+	cosine = dot / (a["alpha_norm"] * b["alpha_norm"])
+	return np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0)))
+
+
+def item_kl_table(
+	predicted: Mapping[str, list[Predicted]], cells: Cells, items: pl.DataFrame
+) -> pl.DataFrame:
+	"""Each item's mean KL over its responses, per row and seed."""
+	counts = np.bincount(cells.row, minlength=items.height)
+	base = items.select("item_idx", "keys", "n_cells")
+
+	return pl.concat(
+		[
+			base.with_columns(
+				pl.lit(name).alias("row"),
+				pl.lit(s).alias("seed"),
+				pl.Series("kl", np.bincount(cells.row, pred.kl, items.height) / counts),
+			)
+			for name, preds in predicted.items()
+			for s, pred in enumerate(preds)
+		]
+	)
 
 
 def agreement(a: np.ndarray, b: np.ndarray) -> dict[str, float]:
@@ -418,30 +488,36 @@ def item_table(
 	items: pl.DataFrame,
 	full_fit: np.ndarray,
 ) -> pl.DataFrame:
-	"""Item-parameter agreement per row and seed: every target against the Oracle, and d against
-	the full CNRM fit, on the thick items and on all items."""
+	"""Item-parameter agreement per row and seed: every target and the median angle of alpha
+	against the Oracle, and d against the full CNRM fit, on the thick items and on all items."""
 	oracle = difficulty[ORACLE][0]
 	sets = {"thick": items["thick"].to_numpy(), "all": np.ones(items.height, dtype=bool)}
 	records = []
 
 	for name, seeds in difficulty.items():
 		for s, targets in enumerate(seeds):
+			angle = alpha_angle(targets, oracle)
 			for set_name, mask in sets.items():
 				pairs = [("oracle", t, targets[t], oracle[t]) for t in TARGETS]
 				pairs.append(("full_fit", "d", targets["d"], full_fit))
-				for reference, target, a, b in pairs:
-					for metric, value in agreement(a[mask], b[mask]).items():
-						records.append(
-							{
-								"row": name,
-								"seed": s,
-								"reference": reference,
-								"items": set_name,
-								"target": target,
-								"metric": metric,
-								"value": value,
-							}
-						)
+				values = [
+					(reference, target, metric, value)
+					for reference, target, a, b in pairs
+					for metric, value in agreement(a[mask], b[mask]).items()
+				]
+				values.append(("oracle", "alpha_angle", "median", float(np.median(angle[mask]))))
+				records += [
+					{
+						"row": name,
+						"seed": s,
+						"reference": reference,
+						"items": set_name,
+						"target": target,
+						"metric": metric,
+						"value": value,
+					}
+					for reference, target, metric, value in values
+				]
 
 	return pl.DataFrame(records)
 
@@ -507,12 +583,13 @@ def uncertainty_table(
 	difficulty: Mapping[str, list[dict[str, np.ndarray]]],
 	cells: Cells,
 	items: pl.DataFrame,
+	masks: Mapping[str, np.ndarray],
 	mapset_block: np.ndarray,
 	person_block: np.ndarray,
 ) -> pl.DataFrame:
 	"""b - a for each configured pair: seed-mean difference and an SE from leave-one-block-out
 	jackknives over mapsets and persons ((G - 1) / G scaling) plus the seed variance. Response
-	metrics use both jackknives, item metrics the mapset one. Not used for any judgment."""
+	metrics use both jackknives, item metrics the mapset one."""
 	paired = bool(cfg.paired_seeds)
 	oracle = difficulty[ORACLE][0]
 	thick = items["thick"].to_numpy()
@@ -525,11 +602,7 @@ def uncertainty_table(
 	records = []
 
 	for a, b in cfg.comparisons:
-		for column, keys in COLUMNS.items():
-			mask = np.isin(cells.keys, keys)
-			if not mask.any():
-				continue
-
+		for column, mask in masks.items():
 			full = {n: _responses(predicted[n], cells, mask) for n in (a, b)}
 			jack = [
 				{n: _responses(predicted[n], cells, mask & (blocks != g)) for n in (a, b)}
@@ -589,10 +662,12 @@ def _difference(
 	reps = np.array(
 		[np.mean([v[metric] for v in r[b]]) - np.mean([v[metric] for v in r[a]]) for r in jack]
 	)
-	var_jack = [_jackknife(part) for part in (reps[:n_first], reps[n_first:]) if part.size]
-
-	terms = [_seed_term(vb - va)] if paired else [_seed_term(va), _seed_term(vb)]
-	var = sum(var_jack) + sum(t for t, _ in terms)
+	jack_terms = [
+		(_jackknife(part), part.size) for part in (reps[:n_first], reps[n_first:]) if part.size
+	]
+	seed_terms = [_seed_term(vb - va)] if paired else [_seed_term(va), _seed_term(vb)]
+	terms = jack_terms + seed_terms
+	var = sum(t for t, _ in terms)
 	welch = sum(t**2 / (n - 1) for t, n in terms if n > 1 and t > 0)
 	df = var**2 / welch if welch > 0 else float("inf")
 	se = float(np.sqrt(var))
@@ -601,9 +676,9 @@ def _difference(
 		"comparison": f"{b} - {a}",
 		"metric": metric,
 		"diff": diff,
-		"se_mapset": float(np.sqrt(var_jack[0])),
-		"se_person": float(np.sqrt(var_jack[1])) if len(var_jack) > 1 else float("nan"),
-		"se_seed": float(np.sqrt(sum(t for t, _ in terms))),
+		"se_mapset": float(np.sqrt(jack_terms[0][0])),
+		"se_person": float(np.sqrt(jack_terms[1][0])) if len(jack_terms) > 1 else float("nan"),
+		"se_seed": float(np.sqrt(sum(t for t, _ in seed_terms))),
 		"se": se,
 		"df": float(df),
 		"t_crit": float(stats.t.ppf(0.5 + CONFIDENCE / 2, df)),

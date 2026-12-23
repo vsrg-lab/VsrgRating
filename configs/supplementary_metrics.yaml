@@ -7,11 +7,26 @@ part: ???
 posterior_run: runs/keys4to8_posterior_d3/acc
 full_fit_run: runs/keys4to8_cnrm_d3/acc
 split_halves:
-  - [runs/keys4to8_criteria_d3/acc-q1-20260916-a, runs/keys4to8_criteria_d3/acc-q1-20260916-b]
-  - [runs/keys4to8_criteria_d3/acc-q1-20260917-a, runs/keys4to8_criteria_d3/acc-q1-20260917-b]
-  - [runs/keys4to8_criteria_d3/acc-q1-20260918-a, runs/keys4to8_criteria_d3/acc-q1-20260918-b]
-  - [runs/keys4to8_criteria_d3/acc-q1-20260919-a, runs/keys4to8_criteria_d3/acc-q1-20260919-b]
-  - [runs/keys4to8_criteria_d3/acc-q1-20260920-a, runs/keys4to8_criteria_d3/acc-q1-20260920-b]
+  - [
+      runs/keys4to8_criteria_d3/acc-q1-20260916-a,
+      runs/keys4to8_criteria_d3/acc-q1-20260916-b,
+    ]
+  - [
+      runs/keys4to8_criteria_d3/acc-q1-20260917-a,
+      runs/keys4to8_criteria_d3/acc-q1-20260917-b,
+    ]
+  - [
+      runs/keys4to8_criteria_d3/acc-q1-20260918-a,
+      runs/keys4to8_criteria_d3/acc-q1-20260918-b,
+    ]
+  - [
+      runs/keys4to8_criteria_d3/acc-q1-20260919-a,
+      runs/keys4to8_criteria_d3/acc-q1-20260919-b,
+    ]
+  - [
+      runs/keys4to8_criteria_d3/acc-q1-20260920-a,
+      runs/keys4to8_criteria_d3/acc-q1-20260920-b,
+    ]
 split_root: data/splits
 charts_root: data/charts
 runs_root: runs
@@ -22,5 +37,7 @@ rows: {}
 # [a, b] pairs, each reported as b - a.
 comparisons: []
 paired_seeds: false
+# Column name -> parquet whose `item_idx` column lists the items it covers.
+item_subsets: {}
 examples_row: null
 length_parts: []

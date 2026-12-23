@@ -69,6 +69,7 @@ class Augment:
 	rates: tuple[float, float]
 	judgment_drop: float
 
+
 # The watch charts are read as they are.
 NO_AUGMENT = Augment(mirror=0.0, rate_fraction=0.0, rates=(1.0, 1.0), judgment_drop=0.0)
 

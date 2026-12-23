@@ -1,6 +1,6 @@
 """Pretraining of the chart encoder: masked note recovery and causal load forecasting."""
 
-from .data import LoadBatch, MLMBatch, PretrainCorpus, load_corpus
+from .data import LoadBatch, MLMBatch, PatchStats, PretrainCorpus, load_corpus
 from .heads import (
 	MLM_STATES,
 	LoadHead,
@@ -35,6 +35,7 @@ from .masking import (
 	pretraining_view,
 )
 from .model import PretrainModel
+from .patches import PatchMLMHead, event_cells, patch_ends
 from .scaling import LOAD_FAMILIES, LoadScaler
 from .training import (
 	Calibration,
@@ -67,6 +68,8 @@ __all__ = [
 	"LoadTargets",
 	"MLMBatch",
 	"MLMHead",
+	"PatchMLMHead",
+	"PatchStats",
 	"PretrainConfig",
 	"PretrainCorpus",
 	"PretrainModel",
@@ -74,6 +77,7 @@ __all__ = [
 	"calibrate",
 	"chart_load",
 	"evaluate_watch",
+	"event_cells",
 	"layout_load",
 	"load_corpus",
 	"load_pool_loss",
@@ -83,6 +87,7 @@ __all__ = [
 	"mlm_labels",
 	"mlm_loss",
 	"mlm_spans",
+	"patch_ends",
 	"prefix_ends",
 	"prefix_weights",
 	"pretrain",

@@ -25,6 +25,7 @@ from vsrgrating.encoder.network import ChartEncoder, EncoderConfig, Scaler
 from vsrgrating.encoder.pretrain import (
 	LoadHead,
 	MLMHead,
+	PatchMLMHead,
 	PretrainConfig,
 	PretrainCorpus,
 	PretrainModel,
@@ -51,13 +52,12 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 
 	device = torch.device("cuda")
 
-	train = load_corpus(Path(cfg.corpus), Path(cfg.charts_root), "train")
-	watch = load_corpus(Path(cfg.corpus), Path(cfg.charts_root), "watch")
 	encoder = EncoderConfig(**cfg.model.encoder)
+	train, watch = load_parts(cfg, encoder)
 	config = pretrain_config(cfg, encoder, train)
 
 	torch.manual_seed(cfg.seed)
-	model = new_model(encoder).to(device)
+	model = new_model(encoder, train).to(device)
 
 	tags = {
 		"corpus_hash": train.corpus_hash,
@@ -101,6 +101,21 @@ def run_label(cfg: DictConfig) -> str:
 			return f"{label}-ext{max(cfg.branches):g}"
 
 	raise ValueError(f"mode must be calibrate or train, got {cfg.mode!r}")
+
+
+def load_parts(cfg: DictConfig, encoder: EncoderConfig) -> tuple[PretrainCorpus, PretrainCorpus]:
+	"""The train and watch charts, with patch statistics exactly when the encoder reads patches."""
+	if encoder.patched != (cfg.patch_stats is not None):
+		wanted = "needs" if encoder.patched else "takes no"
+		raise ValueError(f"{encoder.input_format} {wanted} patch_stats, got {cfg.patch_stats}")
+
+	stats = None if cfg.patch_stats is None else Path(cfg.patch_stats)
+	train, watch = (
+		load_corpus(Path(cfg.corpus), Path(cfg.charts_root), part, stats)
+		for part in ("train", "watch")
+	)
+
+	return train, watch
 
 
 def pretrain_config(
@@ -159,11 +174,14 @@ def check_resume(path: Path, encoder: EncoderConfig, scaler: Scaler) -> None:
 		raise ValueError(f"{path} was trained with another input scaler")
 
 
-def new_model(config: EncoderConfig) -> PretrainModel:
+def new_model(config: EncoderConfig, corpus: PretrainCorpus) -> PretrainModel:
 	encoder = ChartEncoder(config)
-	return PretrainModel(
-		encoder, MLMHead(config.d_model, config.d_lane), LoadHead(config.d_model, encoder.width)
-	)
+	if corpus.patches is None:
+		mlm = MLMHead(config.d_model, config.d_lane)
+	else:
+		mlm = PatchMLMHead(config.d_model, config.d_lane, corpus.patches.event_rates)
+
+	return PretrainModel(encoder, mlm, LoadHead(config.d_model, encoder.width))
 
 
 def run_calibration(

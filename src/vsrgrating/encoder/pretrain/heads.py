@@ -33,6 +33,7 @@ class LoadTargets:
 	judgment: Tensor
 	visual: Tensor
 	fingers: Tensor
+	pairs: Tensor
 	finger_mask: Tensor
 	pair_mask: Tensor
 
@@ -129,8 +130,8 @@ def mlm_loss(logits: Tensor, labels: Tensor, chart_of_layout: Tensor, n_charts: 
 
 	per_layout = per_token.sum(dim=1)
 	tokens = masked.sum(dim=1).to(per_layout.dtype)
-	charts = _chart_mean(per_layout, chart_of_layout, n_charts)
-	counts = _chart_mean(tokens, chart_of_layout, n_charts)
+	charts = chart_mean(per_layout, chart_of_layout, n_charts)
+	counts = chart_mean(tokens, chart_of_layout, n_charts)
 
 	return charts.sum() / counts.sum().clamp_min(1)
 
@@ -148,7 +149,7 @@ def load_token_loss(
 	per_token = _family_mean(output, targets, valid, token_axis=True)
 	per_layout = (weights * per_token).sum(dim=1) / n_tokens.to(per_token.dtype)
 
-	return _chart_mean(per_layout, chart_of_layout, n_charts).mean()
+	return chart_mean(per_layout, chart_of_layout, n_charts).mean()
 
 
 def load_pool_loss(
@@ -167,12 +168,21 @@ def load_pool_loss(
 		judgment=targets.judgment[rows, prefix_end0],
 		visual=targets.visual[rows, prefix_end0],
 		fingers=targets.fingers,
+		pairs=targets.pairs,
 		finger_mask=targets.finger_mask,
 		pair_mask=targets.pair_mask,
 	)
 	per_layout = _family_mean(output, at_end, valid, token_axis=False)
 
-	return _chart_mean(per_layout, chart_of_layout, n_charts).mean()
+	return chart_mean(per_layout, chart_of_layout, n_charts).mean()
+
+
+def chart_mean(values: Tensor, chart_of_layout: Tensor, n_charts: int) -> Tensor:
+	"""Each chart's mean over its layouts."""
+	sums = values.new_zeros(n_charts).index_add(0, chart_of_layout, values)
+	counts = torch.bincount(chart_of_layout, minlength=n_charts).to(values.dtype)
+
+	return sums / counts
 
 
 def _family_mean(
@@ -196,11 +206,3 @@ def _family_mean(
 		values.append(torch.where(count > 0, summed / count.clamp_min(1), torch.zeros_like(summed)))
 		present.append((count > 0).to(loss.dtype))
 	return torch.stack(values).sum(dim=0) / torch.stack(present).sum(dim=0).clamp_min(1)
-
-
-def _chart_mean(values: Tensor, chart_of_layout: Tensor, n_charts: int) -> Tensor:
-	"""Each chart's mean over its layouts."""
-	sums = values.new_zeros(n_charts).index_add(0, chart_of_layout, values)
-	counts = torch.bincount(chart_of_layout, minlength=n_charts).to(values.dtype)
-
-	return sums / counts

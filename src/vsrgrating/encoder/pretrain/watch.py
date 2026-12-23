@@ -6,16 +6,17 @@ import torch
 from torch import Tensor
 from torch.nn import functional
 
-from ..inputs import LaneState
+from ..inputs import PATCH_CELLS, LaneState
 from .data import LoadBatch, MLMBatch
 from .load import LOAD_TAUS
 from .model import PretrainModel
+from .patches import PatchMLMBatch, patch_cross_entropy
 from .scaling import LOAD_FAMILIES
 
 
 def evaluate_watch(
 	model: PretrainModel,
-	samples: Sequence[tuple[MLMBatch, LoadBatch, dict]],
+	samples: Sequence[tuple[MLMBatch | PatchMLMBatch, LoadBatch, dict]],
 	valid: Mapping[str, Tensor],
 ) -> dict[str, float]:
 	"""Both losses on the watch charts and the diagnostics."""
@@ -37,7 +38,11 @@ def evaluate_watch(
 			add("loss.load_token", float(token_loss), 1)
 			add("loss.load_pool", float(pool_loss), 1)
 
-			_mlm_diagnostics(model, mlm_batch, extra, add)
+			if isinstance(mlm_batch, PatchMLMBatch):
+				_patch_mlm_diagnostics(model, mlm_batch, extra, add)
+			else:
+				_mlm_diagnostics(model, mlm_batch, extra, add)
+
 			_load_diagnostics(model, load_batch, extra, valid, add)
 
 	model.train(was_training)
@@ -77,6 +82,26 @@ def _mlm_diagnostics(model: PretrainModel, batch: MLMBatch, extra: dict, add: Ca
 			add(f"mlm.{key}.filled_accuracy", float(hit[i][filled[i]].sum()), m)
 			add(f"mlm.{key}.baseline_ce", float(base_ce[i][cells[i]].sum()), n)
 			add(f"mlm.{key}.baseline_accuracy", float(base_hit[i][cells[i]].sum()), n)
+
+
+def _patch_mlm_diagnostics(
+	model: PretrainModel, batch: PatchMLMBatch, extra: dict, add: Callable
+) -> None:
+	encoded = model.encoder.encode_layout(batch.batch)
+	ce = patch_cross_entropy(model.mlm(encoded.token_repr, encoded.lane_repr), batch)
+
+	rates = extra["event_rates"].to(ce.device)[:, None]
+	events = batch.labels.sum(dim=-1)
+	# A kind no chart of the lane count has gets rate 0.
+	base = -events * rates.clamp_min(1e-12).log() - (PATCH_CELLS - events) * torch.log1p(-rates)
+	base_ce = base.sum(dim=-1)
+
+	for i, chart in enumerate(batch.batch.chart_of_layout.tolist()):
+		cells = batch.masked[chart][:, None] & batch.batch.lane_mask[i]
+
+		for key in (f"{int(batch.batch.lane_mask[i].sum())}K", "all"):
+			add(f"mlm.{key}.ce", float(ce[i][cells].sum()), float(cells.sum()))
+			add(f"mlm.{key}.baseline_ce", float(base_ce[chart][cells].sum()), float(cells.sum()))
 
 
 def _load_diagnostics(

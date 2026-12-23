@@ -1,0 +1,11 @@
+# @package _global_
+name: pretrain_patch_cnn
+corpus: data/pretrain/osu_ranked/f810ff14191e
+patch_stats: data/pretrain/osu_ranked_patches/f810ff14191e
+model:
+  encoder:
+    input_format: patch_cnn
+optim:
+  token_budget: 18000
+updates: 20200
+branches: [1.0]

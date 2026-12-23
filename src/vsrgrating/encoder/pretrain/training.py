@@ -17,12 +17,14 @@ from .data import (
 	LoadBatch,
 	MLMBatch,
 	PretrainCorpus,
+	Step,
 	charts_of,
 	epoch_batches,
 	prepare,
 	watch_samples,
 )
 from .model import PretrainModel
+from .patches import PatchMLMBatch, patch_watch_samples, prepare_patches
 from .watch import evaluate_watch
 
 # The watch charts' masks and prefixes come from this seed, whatever the run's.
@@ -115,7 +117,8 @@ def pretrain(
 
 	warm = max(1, round(config.warmup * base))
 	valid = _valid(train, device)
-	samples = watch_samples(watch, WATCH_SEED, model.encoder.config.segment, config.token_budget)
+	watched = patch_watch_samples if model.encoder.config.patched else watch_samples
+	samples = watched(watch, WATCH_SEED, model.encoder.config.segment, config.token_budget)
 	schedule = _schedule(train, config, model, max(round(f * base) for f in branches))
 
 	history: list[dict[str, float | str]] = []
@@ -290,7 +293,7 @@ def _run(
 	optimizer: torch.optim.Optimizer,
 	corpus: PretrainCorpus,
 	config: PretrainConfig,
-	schedule: Sequence[np.ndarray],
+	schedule: Sequence[Step],
 	steps: range,
 	factor: Callable[[int], float],
 	valid: Mapping[str, Tensor],
@@ -340,29 +343,36 @@ def _run(
 class _Steps(Dataset):
 	"""Each step's two batches, built in a worker from plain paths."""
 
-	def __init__(self, items: list[tuple[int, list[str]]], prepare_args: dict) -> None:
+	def __init__(
+		self, items: list[tuple[int, list[str], np.ndarray | None]], prepare_args: dict
+	) -> None:
 		self.items = items
 		self.prepare_args = prepare_args
 
 	def __len__(self) -> int:
 		return len(self.items)
 
-	def __getitem__(self, index: int) -> tuple[int, tuple[MLMBatch | None, LoadBatch | None]]:
-		step, paths = self.items[index]
-		return step, prepare(paths, step, **self.prepare_args)
+	def __getitem__(
+		self, index: int
+	) -> tuple[int, tuple[MLMBatch | PatchMLMBatch | None, LoadBatch | None]]:
+		step, paths, rates = self.items[index]
+		if rates is None:
+			return step, prepare(paths, step, **self.prepare_args)
+
+		return step, prepare_patches(paths, rates, step, random_shift=True, **self.prepare_args)
 
 
 def _loader(
 	corpus: PretrainCorpus,
 	config: PretrainConfig,
-	schedule: Sequence[np.ndarray],
+	schedule: Sequence[Step],
 	steps: range,
 	model: PretrainModel,
 ) -> DataLoader:
-	items = [(s, charts_of(corpus, schedule[s])) for s in steps]
+	items = [(s, charts_of(corpus, schedule[s].rows), schedule[s].rates) for s in steps]
 	args = {
 		"seed": config.seed,
-		"augment": Augment(config.mirror, config.rate_fraction, config.rates, config.judgment_drop),
+		"augment": _augment(config),
 		"segment": model.encoder.config.segment,
 		"scaler": corpus.scaler,
 		"load_scaler": corpus.load_scaler,
@@ -381,18 +391,22 @@ def _loader(
 
 def _schedule(
 	corpus: PretrainCorpus, config: PretrainConfig, model: PretrainModel, steps: int
-) -> list[np.ndarray]:
+) -> list[Step]:
 	"""The charts of steps 0..steps-1: whole passes over the corpus, each shuffled by its epoch."""
-	out: list[np.ndarray] = []
-	epoch = 0
+	out: list[Step] = []
+	segment, epoch = model.encoder.config.segment, 0
 
 	while len(out) < steps:
 		out += epoch_batches(
-			corpus, config.token_budget, model.encoder.config.segment, config.seed, epoch
+			corpus, config.token_budget, segment, config.seed, epoch, _augment(config)
 		)
 		epoch += 1
 
 	return out[:steps]
+
+
+def _augment(config: PretrainConfig) -> Augment:
+	return Augment(config.mirror, config.rate_fraction, config.rates, config.judgment_drop)
 
 
 def _constant(warm: int) -> Callable[[int], float]:

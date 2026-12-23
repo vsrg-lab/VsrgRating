@@ -17,8 +17,10 @@ _FINGER_DT, _HITS_WHILE_BOUND = 0, 2
 _PAIR_GAP, _PAIR_ORDER = 0, 1
 
 
-def mlm_spans(n_tokens: int, rng: np.random.Generator) -> np.ndarray:
-	"""(T,) bool: spans of 4 to 16 tokens, at least 1 token apart."""
+def mlm_spans(
+	n_tokens: int, rng: np.random.Generator, span: tuple[int, int] = MLM_SPAN
+) -> np.ndarray:
+	"""(T,) bool: spans with their length drawn from `span`, at least 1 token apart."""
 	if n_tokens < 2:
 		raise ValueError(f"masking needs at least 2 tokens, got {n_tokens}")
 
@@ -26,7 +28,7 @@ def mlm_spans(n_tokens: int, rng: np.random.Generator) -> np.ndarray:
 	masked = np.zeros(n_tokens, dtype=bool)
 
 	while masked.sum() < target:
-		length = min(int(rng.integers(MLM_SPAN[0], MLM_SPAN[1] + 1)), target - int(masked.sum()))
+		length = min(int(rng.integers(span[0], span[1] + 1)), target - int(masked.sum()))
 		starts = _free_starts(masked, length)
 		if starts.size == 0:
 			break

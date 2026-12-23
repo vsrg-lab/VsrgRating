@@ -1,0 +1,6 @@
+corpus: data/pretrain/osu_ranked/f810ff14191e
+charts_root: data/charts
+out_root: data/pretrain
+name: osu_ranked_patches
+salt: vsrgrating-patch-stats-2026-12-23
+workers: 6

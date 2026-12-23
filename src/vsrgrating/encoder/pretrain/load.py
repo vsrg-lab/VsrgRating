@@ -45,6 +45,7 @@ class LayoutLoad:
 	finger: np.ndarray
 	fingers: np.ndarray
 	pair: np.ndarray
+	pairs: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -55,8 +56,10 @@ class ChartLoad:
 	visual: np.ndarray
 
 
-def layout_load(tokens: ChartTokens, lane_map: LaneMap, past: bool = False) -> LayoutLoad:
-	"""The finger and pair load at every token."""
+def layout_load(
+	tokens: ChartTokens, lane_map: LaneMap, past: bool = False, at: np.ndarray | None = None
+) -> LayoutLoad:
+	"""The finger and pair load at every token, or at the ascending ms of `at`."""
 	seconds = tokens.times / 1000.0
 	press = np.isin(tokens.state, _HITS)
 	release = _release_counts(tokens)
@@ -66,7 +69,6 @@ def layout_load(tokens: ChartTokens, lane_map: LaneMap, past: bool = False) -> L
 	finger_hit = finger_press > 0
 	finger_release = np.stack([release[:, own].sum(axis=1) for own in members.values()], axis=1)
 
-	held = np.stack([_held_between(tokens, own) for own in members.values()], axis=1)
 	bound = np.stack([_bound_at(tokens, own) for own in members.values()], axis=1)
 
 	index = pairs(lane_map)
@@ -96,40 +98,48 @@ def layout_load(tokens: ChartTokens, lane_map: LaneMap, past: bool = False) -> L
 	events = np.concatenate(
 		[_each_tau(finger_press), _each_tau(finger_release), *pair_events], axis=1
 	)
-	rates = _discrete(seconds, events, past)
-	held_load = _continuous(seconds, held.astype(float), past)
+	grid, placed, rows = _with_points(tokens.times, events, at)
+	held = np.stack([_held_between(grid, tokens.holds, own) for own in members.values()], axis=1)
+
+	rates = _discrete(grid / 1000.0, placed, past, _includes_self(past, at))[rows]
+	held_load = _continuous(grid / 1000.0, held.astype(float), past)[rows]
 
 	finger = np.stack([rates[:, :k], rates[:, k : 2 * k], held_load], axis=2)
-	pair = rates[:, 2 * k :].reshape(seconds.size, p, len(PAIR_STREAMS), len(LOAD_TAUS))
+	pair = rates[:, 2 * k :].reshape(rows.size, p, len(PAIR_STREAMS), len(LOAD_TAUS))
 	fingers = np.array([[int(h), int(f)] for h, f in keys], dtype=np.int8).reshape(-1, 2)
 
-	return LayoutLoad(finger=finger, fingers=fingers, pair=pair)
+	return LayoutLoad(finger=finger, fingers=fingers, pair=pair, pairs=index)
 
 
-def chart_load(chart: Chart, tokens: ChartTokens, past: bool = False) -> ChartLoad:
-	"""The judgment and on-screen load at every token, after it or with `past` up to it."""
-	seconds = tokens.times / 1000.0
+def chart_load(
+	chart: Chart, tokens: ChartTokens, past: bool = False, at: np.ndarray | None = None
+) -> ChartLoad:
+	"""The judgment and on-screen load at every token or at `at`, to come or with `past` so far."""
 	press = np.isin(tokens.state, _HITS).sum(axis=1)
 	release = _release_counts(tokens).sum(axis=1)
 	counts = np.stack([press, release, press > 0, release > 0], axis=1)
-	judgment = _discrete(seconds, _each_tau(counts), past)
+	grid, placed, rows = _with_points(tokens.times, _each_tau(counts), at)
+	judgment = _discrete(grid / 1000.0, placed, past, _includes_self(past, at))[rows]
 
-	return ChartLoad(judgment=judgment, visual=_visual(chart, tokens, past))
+	return ChartLoad(judgment=judgment, visual=_visual(chart, tokens, past, at))
 
 
-def _visual(chart: Chart, tokens: ChartTokens, past: bool) -> np.ndarray:
-	"""(T, 7, 5) on a timeline of the token times and the speed changes between them."""
+def _visual(chart: Chart, tokens: ChartTokens, past: bool, at: np.ndarray | None) -> np.ndarray:
+	"""(T, 7, 5) on a timeline of the token times, `at` and the speed changes between them."""
 	first, last = int(tokens.times[0]), int(tokens.times[-1])
 	starts, speeds = speed_points(chart)
 	inside = (starts >= first) & (starts <= last)
-	grid = np.unique(np.concatenate([tokens.times, starts[inside]]))
+	points = tokens.times if at is None else at
+	grid = np.unique(np.concatenate([tokens.times, starts[inside], points]))
 	seconds = grid / 1000.0
-	rows = np.searchsorted(grid, tokens.times)
+	rows = np.searchsorted(grid, points)
+	include_self = _includes_self(past, at)
 
 	active = np.clip(np.searchsorted(starts, grid, "right") - 1, 0, speeds.size - 1)
 	v = speeds[active]
 	# Speed on each interval between grid points is the speed at its start.
 	between = v[:-1]
+	ended = grid[:-1] >= last
 	log_speed = np.log(np.clip(np.abs(between), _LOG_FLOOR, _LOG_CEIL))
 
 	changes = np.zeros(grid.size)
@@ -144,14 +154,16 @@ def _visual(chart: Chart, tokens: ChartTokens, past: bool) -> np.ndarray:
 	objects = np.zeros(grid.size)
 	visible = [note.timestamp_ms for note in chart.notes if note.type in _VISIBLE]
 	np.add.at(objects, np.searchsorted(grid, visible), 1.0)
-	scroll = np.concatenate([[0.0], np.cumsum(np.abs(between) * np.diff(seconds))])
+	moved = np.where(ended, 0.0, np.abs(between) * np.diff(seconds))
+	scroll = np.concatenate([[0.0], np.cumsum(moved)])
 
-	density = _discrete(scroll, _each_tau(objects[:, None]), past)
-	timed = _discrete(seconds, _each_tau(np.stack([changes, flips], axis=1)), past)
+	density = _discrete(scroll, _each_tau(objects[:, None]), past, include_self)
+	timed = _discrete(seconds, _each_tau(np.stack([changes, flips], axis=1)), past, include_self)
 	levels = np.stack(
 		[np.maximum(log_speed, 0.0), np.maximum(-log_speed, 0.0), between == 0, between < 0],
 		axis=1,
 	)
+	levels[ended] = 0.0
 	held = _continuous(seconds, levels.astype(float), past)
 	# In VISUAL_STREAMS order.
 	visual = np.concatenate([density, timed[:, :1], held[:, :2], timed[:, 1:], held[:, 2:]], axis=1)
@@ -159,22 +171,38 @@ def _visual(chart: Chart, tokens: ChartTokens, past: bool) -> np.ndarray:
 	return visual[rows]
 
 
-def _discrete(axis: np.ndarray, weights: np.ndarray, past: bool) -> np.ndarray:
-	"""(N, E, 5): (1/tau) sum w exp(-|gap| / tau) over events after each point, or up to it."""
+def _with_points(
+	times: np.ndarray, weights: np.ndarray, at: np.ndarray | None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+	"""`times` joined with `at`, the weights on that axis, and the rows to read."""
+	points = times if at is None else at
+	grid = np.union1d(times, points)
+	placed = np.zeros((grid.size, *weights.shape[1:]))
+	placed[np.searchsorted(grid, times)] = weights
+
+	return grid, placed, np.searchsorted(grid, points)
+
+
+def _includes_self(past: bool, at: np.ndarray | None) -> bool:
+	"""Whether an event at the very moment counts: a token is past, a patch end is future."""
+	return past if at is None else not past
+
+
+def _discrete(axis: np.ndarray, weights: np.ndarray, past: bool, include_self: bool) -> np.ndarray:
+	"""(N, E, 5): (1/tau) sum w exp(-|gap| / tau) over events after each point, or before it."""
 	taus = np.array(LOAD_TAUS)
 	w = weights / taus
 	out = np.zeros(w.shape)
 	decay = np.exp(-np.diff(axis)[:, None, None] / taus)
 
 	if past:
-		out[0] = w[0]
 		for k in range(1, axis.size):
-			out[k] = decay[k - 1] * out[k - 1] + w[k]
+			out[k] = decay[k - 1] * (out[k - 1] + w[k - 1])
 	else:
 		for k in range(axis.size - 2, -1, -1):
 			out[k] = decay[k] * (out[k + 1] + w[k + 1])
 
-	return out
+	return out + w if include_self else out
 
 
 def _continuous(seconds: np.ndarray, level: np.ndarray, past: bool) -> np.ndarray:
@@ -226,13 +254,13 @@ def _release_counts(tokens: ChartTokens) -> np.ndarray:
 	return counts
 
 
-def _held_between(tokens: ChartTokens, own: list[int]) -> np.ndarray:
-	"""(T - 1,): whether one of `own` is held over each interval between tokens."""
-	held = np.zeros(tokens.times.size - 1, dtype=bool)
+def _held_between(times: np.ndarray, holds: np.ndarray, own: list[int]) -> np.ndarray:
+	"""(N - 1,): whether one of `own` is held over each interval between `times`."""
+	held = np.zeros(times.size - 1, dtype=bool)
 
-	for lane, start, end in tokens.holds:
+	for lane, start, end in holds:
 		if lane in own:
-			a, b = np.searchsorted(tokens.times, [start, end])
+			a, b = np.searchsorted(times, [start, end])
 			held[a:b] = True
 
 	return held

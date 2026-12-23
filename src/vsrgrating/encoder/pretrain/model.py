@@ -7,30 +7,33 @@ from torch import Tensor, nn
 from ..network import ChartEncoder
 from .data import LoadBatch, MLMBatch
 from .heads import LoadHead, LoadOutput, MLMHead, load_pool_loss, load_token_loss, mlm_loss
+from .patches import PatchMLMBatch, PatchMLMHead, patch_mlm_loss
 
 
 class PretrainModel(nn.Module):
 	"""The encoder with the masked-note and load heads."""
 
-	def __init__(self, encoder: ChartEncoder, mlm: MLMHead, load: LoadHead) -> None:
+	def __init__(self, encoder: ChartEncoder, mlm: MLMHead | PatchMLMHead, load: LoadHead) -> None:
 		super().__init__()
 
 		self.encoder = encoder
 		self.mlm = mlm
 		self.load = load
 
-	def mlm_loss(self, batch: MLMBatch) -> Tensor:
+	def mlm_loss(self, batch: MLMBatch | PatchMLMBatch) -> Tensor:
 		"""The masked pass's loss."""
 		encoded = self.encoder.encode_layout(batch.batch)
 		logits = self.mlm(encoded.token_repr, encoded.lane_repr)
-		layouts = batch.batch
+		if isinstance(batch, PatchMLMBatch):
+			return patch_mlm_loss(logits, batch)
 
+		layouts = batch.batch
 		return mlm_loss(logits, batch.labels, layouts.chart_of_layout, layouts.n_charts)
 
 	def load_outputs(self, batch: LoadBatch) -> tuple[LoadOutput, LoadOutput]:
 		"""The load to come at every token and from the first segment's pooled prefix."""
 		encoded = self.encoder.encode_layout(batch.batch, batch.prefix_end)
-		fingers, index = batch.targets.fingers, batch.batch.pair_index
+		fingers, index = batch.targets.fingers, batch.targets.pairs
 		tokens = self.load(encoded.token_repr, fingers, index)
 		pooled = self.encoder.pool_prefix(encoded, batch.prefix_end[:, 0])
 

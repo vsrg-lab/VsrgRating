@@ -4,6 +4,7 @@ defaults:
 
 name: ???
 corpus: ???
+patch_stats: null
 charts_root: data/charts
 runs_root: runs
 mode: ???

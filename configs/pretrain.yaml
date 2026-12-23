@@ -21,6 +21,7 @@ model:
     dropout: 0.1
     segment: 4096
     queries: 4
+    input_format: event
 losses:
   mlm: true
   load: true

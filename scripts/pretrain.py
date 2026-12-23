@@ -140,7 +140,7 @@ def calibrated(path: Path, encoder: EncoderConfig, corpus: PretrainCorpus) -> di
 	"""The weights and clip of a calibration run of the same encoder on the same corpus."""
 	record = json.loads((path / "calibration.json").read_text(encoding="utf-8"))
 
-	if record["encoder"] != asdict(encoder):
+	if EncoderConfig(**record["encoder"]) != encoder:
 		raise ValueError(f"{path} calibrated {record['encoder']}, not {asdict(encoder)}")
 	if record["corpus_hash"] != corpus.corpus_hash:
 		raise ValueError(f"{path} calibrated on corpus {record['corpus_hash']}")
@@ -152,7 +152,7 @@ def check_resume(path: Path, encoder: EncoderConfig, scaler: Scaler) -> None:
 	"""Fails when the main line to resume had another encoder or input scaler."""
 	state = torch.load(path, weights_only=True)
 
-	if state["encoder"] != asdict(encoder):
+	if EncoderConfig(**state["encoder"]) != encoder:
 		raise ValueError(f"{path} holds the encoder {state['encoder']}, not {asdict(encoder)}")
 
 	if Scaler.from_dict(state["scaler"]).digest() != scaler.digest():

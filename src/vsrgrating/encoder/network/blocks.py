@@ -62,11 +62,11 @@ def masked_mean(x: Tensor, mask: Tensor, dim: int) -> Tensor:
 	return (x * weight).sum(dim=dim) / weight.sum(dim=dim).clamp_min(1.0)
 
 
-def rotary(length: int, width: int, device: torch.device) -> tuple[Tensor, Tensor]:
-	"""Cosines and sines of the rotary angles for positions 0..length-1."""
+def rotary(positions: Tensor, width: int) -> tuple[Tensor, Tensor]:
+	"""Cosines and sines, (..., T, width / 2) of the rotary angles at `positions` (..., T)."""
 	half = width // 2
-	inverse = 10000.0 ** (-torch.arange(half, device=device, dtype=torch.float32) / half)
-	angle = torch.arange(length, device=device, dtype=torch.float32)[:, None] * inverse
+	inverse = 10000.0 ** (-torch.arange(half, device=positions.device, dtype=torch.float32) / half)
+	angle = positions[..., None] * inverse
 
 	return angle.cos(), angle.sin()
 

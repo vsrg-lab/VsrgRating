@@ -52,6 +52,7 @@ class Flag(IntEnum):
 class LayoutInput:
 	"""T tokens, L lanes, P finger pairs; `judgment` is (J, 2): log window ms and score rate."""
 
+	times: np.ndarray
 	state: np.ndarray
 	token: np.ndarray
 	token_known: np.ndarray

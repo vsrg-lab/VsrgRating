@@ -27,6 +27,7 @@ def layout_input(tokens: ChartTokens, lane_map: LaneMap) -> LayoutInput:
 	meta = _meta(tokens, times, lane_map)
 
 	return LayoutInput(
+		times=tokens.times,
 		state=tokens.state,
 		token=token,
 		token_known=token_known,

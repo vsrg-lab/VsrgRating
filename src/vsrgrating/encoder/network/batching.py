@@ -16,6 +16,7 @@ from .scaling import Scaler
 class LayoutBatch:
 	"""B layout passes padded to T tokens, L lanes, P pairs and J judgment windows."""
 
+	times: Tensor
 	state: Tensor
 	token: Tensor
 	token_known: Tensor
@@ -70,6 +71,7 @@ def collate(
 	j = max((x.judgment.shape[0] for x in inputs if x.judgment is not None), default=0)
 
 	out = {
+		"times": np.zeros((b, t), np.int64),
 		"state": np.zeros((b, t, lanes), np.int64),
 		"token": np.zeros((b, t, inputs[0].token.shape[1]), np.float32),
 		"token_known": np.full((b, t, inputs[0].token.shape[1]), Known.NONE, np.int64),
@@ -97,6 +99,7 @@ def collate(
 		n, k = x.state.shape
 		q = x.pair_index.shape[0]
 
+		out["times"][i, :n] = x.times
 		out["state"][i, :n, :k] = x.state
 		out["token"][i, :n] = scaler.apply("token", x.token, x.token_known)
 		out["token_known"][i, :n] = x.token_known

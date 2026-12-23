@@ -21,10 +21,13 @@ from ..inputs import (
 from .batching import LayoutBatch
 from .blocks import Block, Valued, masked_mean, mlp, rotary
 
+INPUT_FORMATS = ("event", "event_time")
+TIME_UNIT_MS = 100.0
+
 
 @dataclass(frozen=True)
 class EncoderConfig:
-	"""Widths and depths of the encoder."""
+	"""Input format, widths and depths of the encoder."""
 
 	d_lane: int = 128
 	lane_layers: int = 2
@@ -36,6 +39,11 @@ class EncoderConfig:
 	dropout: float = 0.1
 	segment: int = 4096
 	queries: int = 4
+	input_format: str = "event"
+
+	def __post_init__(self) -> None:
+		if self.input_format not in INPUT_FORMATS:
+			raise ValueError(f"input_format must be in {INPUT_FORMATS}, got {self.input_format!r}")
 
 
 @dataclass(frozen=True)
@@ -142,8 +150,9 @@ class ChartEncoder(nn.Module):
 			unknown, self.judgment_unknown, judgment
 		)
 
+		times = batch.times if self.config.input_format == "event_time" else None
 		token_repr, meta_repr, first_meta = self._sequence(
-			tokens, meta, batch.token_mask, prefix_end
+			tokens, meta, batch.token_mask, prefix_end, times
 		)
 
 		return EncodedLayout(token_repr, meta_repr, first_meta, lane_repr, batch.token_mask)
@@ -178,7 +187,12 @@ class ChartEncoder(nn.Module):
 		return (weights @ self.pool_value(keys)).flatten(1)
 
 	def _sequence(
-		self, tokens: Tensor, meta: Tensor, mask: Tensor, prefix_end: Tensor | None
+		self,
+		tokens: Tensor,
+		meta: Tensor,
+		mask: Tensor,
+		prefix_end: Tensor | None,
+		times: Tensor | None,
 	) -> tuple[Tensor, Tensor, Tensor]:
 		"""The Transformer over segments of note tokens, each led by the meta token."""
 		b, t, d = tokens.shape
@@ -204,7 +218,15 @@ class ChartEncoder(nn.Module):
 			)
 			keep = keep & causal
 
-		cos, sin = rotary(chunk + 1, d // self.config.heads, x.device)
+		positions = torch.arange(chunk + 1, device=x.device, dtype=torch.float32)
+		if times is not None:
+			at = functional.pad(times, (0, pad)).reshape(b, segments, chunk)
+			since = (at - at[:, :, :1]).to(torch.float32) / TIME_UNIT_MS
+
+			positions = functional.pad((1.0 + since).masked_fill(~note_mask, 0.0), (1, 0))
+			positions = positions.reshape(b * segments, 1, chunk + 1)
+
+		cos, sin = rotary(positions, d // self.config.heads)
 
 		for block in self.blocks:
 			x = block(x, keep, cos, sin)

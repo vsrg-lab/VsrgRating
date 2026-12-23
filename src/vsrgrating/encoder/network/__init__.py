@@ -1,6 +1,13 @@
 """The model over chart inputs."""
 
-from .batching import LayoutBatch, collate, encoder_tokens, token_batches
+from .batching import (
+	LayoutBatch,
+	PatchBatch,
+	collate,
+	collate_patches,
+	encoder_tokens,
+	token_batches,
+)
 from .heads import ChartItemModel, ItemHead, ItemInit, ItemOutput, StatsModel
 from .items import ItemCharts, Posterior, load_chart, load_items, load_posterior, write_item_params
 from .model import ChartEncoder, EncodedLayout, EncoderConfig
@@ -34,6 +41,7 @@ __all__ = [
 	"ItemInit",
 	"ItemOutput",
 	"LayoutBatch",
+	"PatchBatch",
 	"Posterior",
 	"Scaler",
 	"StatsFitResult",
@@ -43,6 +51,7 @@ __all__ = [
 	"adamw",
 	"cell_tensors",
 	"collate",
+	"collate_patches",
 	"encoder_tokens",
 	"expected_log_k",
 	"fit",

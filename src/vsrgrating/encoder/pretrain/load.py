@@ -14,6 +14,7 @@ from ..inputs import (
 	lanes_of_fingers,
 	pair_member,
 	pairs,
+	speed_points,
 )
 
 LOAD_TAUS = (0.25, 1.0, 4.0, 16.0, 64.0)
@@ -119,7 +120,7 @@ def chart_load(chart: Chart, tokens: ChartTokens, past: bool = False) -> ChartLo
 def _visual(chart: Chart, tokens: ChartTokens, past: bool) -> np.ndarray:
 	"""(T, 7, 5) on a timeline of the token times and the speed changes between them."""
 	first, last = int(tokens.times[0]), int(tokens.times[-1])
-	starts, speeds = _speeds(chart)
+	starts, speeds = speed_points(chart)
 	inside = (starts >= first) & (starts <= last)
 	grid = np.unique(np.concatenate([tokens.times, starts[inside]]))
 	seconds = grid / 1000.0
@@ -258,19 +259,6 @@ def _last_before(seconds: np.ndarray, hit: np.ndarray) -> np.ndarray:
 		last[:, k] = np.where(rows >= 0, at[np.maximum(rows, 0)] if at.size else 0.0, -np.inf)
 
 	return last
-
-
-def _speeds(chart: Chart) -> tuple[np.ndarray, np.ndarray]:
-	"""Timing point starts and their speed relative to the first BPM."""
-	by_ms: dict[int, float] = {}
-	first_bpm = chart.timing[0].bpm
-
-	for point in chart.timing:
-		multiplier = 1.0 if point.multiplier is None else point.multiplier
-		by_ms[point.timestamp_ms] = multiplier * point.bpm / first_bpm
-
-	starts = np.array(sorted(by_ms), dtype=np.int64)
-	return starts, np.array([by_ms[int(s)] for s in starts])
 
 
 def _log_abs(speed: float) -> float:

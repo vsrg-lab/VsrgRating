@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import torch
 from torch import Tensor, nn
 
-from .batching import LayoutBatch
+from .batching import LayoutBatch, PatchBatch
 from .model import ChartEncoder
 
 
@@ -58,7 +58,7 @@ class ChartItemModel(nn.Module):
 		self.encoder = encoder
 		self.head = head
 
-	def forward(self, batch: LayoutBatch) -> ItemOutput:
+	def forward(self, batch: LayoutBatch | PatchBatch) -> ItemOutput:
 		"""Item parameters of the batch's charts."""
 		return self.head(self.encoder(batch))
 

@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from ..inputs import Known, LayoutInput
+from ..inputs import Known, LayoutInput, PatchInput
 from .scaling import Scaler
 
 
@@ -50,6 +50,36 @@ class LayoutBatch:
 		}
 
 		return LayoutBatch(**moved)
+
+
+@dataclass
+class PatchBatch:
+	"""C charts padded to K patches and L lanes, and their B layout passes."""
+
+	cells: Tensor
+	scroll: Tensor
+	scroll_known: Tensor
+	lane_hand: Tensor
+	lane_finger: Tensor
+	lane_position: Tensor
+	meta: Tensor
+	meta_known: Tensor
+	judgment: Tensor
+	judgment_mask: Tensor
+	judgment_unknown: Tensor
+	token_mask: Tensor
+	lane_mask: Tensor
+	chart_of_layout: Tensor
+	n_charts: int
+
+	def to(self, device: torch.device | str) -> PatchBatch:
+		"""The same batch on `device`."""
+		moved = {
+			name: value.to(device) if isinstance(value, Tensor) else value
+			for name, value in vars(self).items()
+		}
+
+		return PatchBatch(**moved)
 
 
 def collate(
@@ -136,6 +166,70 @@ def collate(
 		judgment_unknown=torch.tensor(unknown),
 		chart_of_layout=torch.tensor(chart_of_layout),
 		n_charts=len(charts),
+	)
+
+
+def collate_patches(
+	inputs: Sequence[PatchInput],
+	scaler: Scaler,
+	judgment_drop: float,
+	generator: torch.Generator | None,
+) -> PatchBatch:
+	"""One batch from each chart's patches."""
+	drop = torch.rand(len(inputs), generator=generator) < judgment_drop
+	chart_of_layout = [c for c, x in enumerate(inputs) for _ in x.lane_hand]
+	unknown = [bool(drop[c]) or x.judgment is None for c, x in enumerate(inputs)]
+
+	c, b = len(inputs), len(chart_of_layout)
+	k, lanes = (max(x.cells.shape[axis] for x in inputs) for axis in (0, 1))
+	j = max((x.judgment.shape[0] for x in inputs if x.judgment is not None), default=0)
+
+	out = {
+		"cells": np.zeros((c, k, lanes, *inputs[0].cells.shape[2:]), np.uint8),
+		"scroll": np.zeros((c, k, inputs[0].scroll.shape[1]), np.float32),
+		"scroll_known": np.full((c, k, inputs[0].scroll.shape[1]), Known.NONE, np.int64),
+		"lane_hand": np.zeros((b, lanes), np.int64),
+		"lane_finger": np.zeros((b, lanes), np.int64),
+		"lane_position": np.zeros((b, lanes, 3), np.float32),
+		"meta": np.zeros((b, inputs[0].meta.shape[1]), np.float32),
+		"meta_known": np.zeros((b, inputs[0].meta.shape[1]), np.int64),
+		"judgment": np.zeros((b, j, 2), np.float32),
+		"judgment_mask": np.zeros((b, j), bool),
+		"token_mask": np.zeros((b, k), bool),
+		"lane_mask": np.zeros((b, lanes), bool),
+	}
+
+	start = 0
+	for i, x in enumerate(inputs):
+		n, width = x.cells.shape[:2]
+		rows = slice(start, start + len(x.lane_hand))
+		start = rows.stop
+
+		out["cells"][i, :n, :width] = x.cells
+		out["scroll"][i, :n] = x.scroll
+		out["scroll_known"][i, :n] = x.scroll_known
+		out["lane_hand"][rows, :width] = x.lane_hand
+		out["lane_finger"][rows, :width] = x.lane_finger
+		out["lane_position"][rows, :width] = x.lane_position
+		out["meta"][rows] = scaler.apply("meta", x.meta, x.meta_known)
+		out["meta_known"][rows] = x.meta_known
+
+		if x.judgment is not None and not unknown[i]:
+			out["judgment"][rows, : len(x.judgment)] = scaler.apply(
+				"judgment", x.judgment, np.zeros(x.judgment.shape, np.int8)
+			)
+			out["judgment_mask"][rows, : len(x.judgment)] = True
+
+		out["token_mask"][rows, :n] = True
+		out["lane_mask"][rows, :width] = True
+
+	tensors = {name: torch.from_numpy(value) for name, value in out.items()}
+
+	return PatchBatch(
+		**tensors,
+		judgment_unknown=torch.tensor([unknown[i] for i in chart_of_layout]),
+		chart_of_layout=torch.tensor(chart_of_layout),
+		n_charts=c,
 	)
 
 

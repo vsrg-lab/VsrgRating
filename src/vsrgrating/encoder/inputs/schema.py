@@ -20,6 +20,13 @@ TOKEN_FEATURES = (
 LANE_FEATURES = ("lane_dt", "hold_length", "hold_elapsed")
 FINGER_FEATURES = ("finger_dt", "bound", "hits_while_bound")
 PAIR_FEATURES = ("last_gap", "last_order", "other_bound")
+SCROLL_FEATURES = (
+	"speed_mean_log",
+	"speed_min_log",
+	"speed_max_log",
+	"speed_changes",
+	"position",
+)
 META_FEATURES = (
 	"lanes",
 	"special_lanes",

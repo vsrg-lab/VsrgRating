@@ -24,7 +24,7 @@ def layout_input(tokens: ChartTokens, lane_map: LaneMap) -> LayoutInput:
 	# Only the first token's gap to the previous token is undefined.
 	token_known = np.full(token.shape, Known.KNOWN, dtype=np.int8)
 	token_known[0, 0] = Known.NONE
-	meta = _meta(tokens, times, lane_map)
+	meta = meta_values(tokens, times, lane_map)
 
 	return LayoutInput(
 		times=tokens.times,
@@ -41,10 +41,10 @@ def layout_input(tokens: ChartTokens, lane_map: LaneMap) -> LayoutInput:
 		hands=parts.hands,
 		lane_hand=np.array(lane_map.hand, dtype=np.int8),
 		lane_finger=np.array(lane_map.finger, dtype=np.int8),
-		lane_position=_lane_position(lanes, tokens.special_lanes),
+		lane_position=lane_position(lanes, tokens.special_lanes),
 		meta=meta,
 		meta_known=np.full(meta.shape, Known.KNOWN, dtype=np.int8),
-		judgment=_judgment(tokens.judgment),
+		judgment=judgment_values(tokens.judgment),
 	)
 
 
@@ -56,19 +56,20 @@ def _token_features(tokens: ChartTokens, times: np.ndarray) -> np.ndarray:
 		np.log1p(dt),
 		(times - times[0]) / span if span > 0 else np.zeros_like(times),
 		np.sign(tokens.speed),
-		_log(np.abs(tokens.speed)),
+		clipped_log(np.abs(tokens.speed)),
 		np.sign(dx) * np.log1p(np.abs(dx)),
 		np.sign(tokens.speed_min),
-		_log(np.abs(tokens.speed_min)),
+		clipped_log(np.abs(tokens.speed_min)),
 		np.sign(tokens.speed_max),
-		_log(np.abs(tokens.speed_max)),
+		clipped_log(np.abs(tokens.speed_max)),
 		np.log1p(tokens.speed_changes),
 	]
 
 	return np.stack(columns, axis=1).astype(np.float32)
 
 
-def _lane_position(lanes: int, special: tuple[int, ...]) -> np.ndarray:
+def lane_position(lanes: int, special: tuple[int, ...]) -> np.ndarray:
+	"""(L, 3): place from left to right, whether it is the middle lane, whether it is special."""
 	position = np.zeros((lanes, 3), dtype=np.float32)
 	if lanes > 1:
 		position[:, 0] = 2 * np.arange(lanes) / (lanes - 1) - 1
@@ -79,7 +80,8 @@ def _lane_position(lanes: int, special: tuple[int, ...]) -> np.ndarray:
 	return position
 
 
-def _meta(tokens: ChartTokens, times: np.ndarray, lane_map: LaneMap) -> np.ndarray:
+def meta_values(tokens: ChartTokens, times: np.ndarray, lane_map: LaneMap) -> np.ndarray:
+	"""META_FEATURES under one layout."""
 	hand = lane_map.hand
 	own = (hand.count(Hand.LEFT), hand.count(Hand.RIGHT))
 	values = [
@@ -96,12 +98,14 @@ def _meta(tokens: ChartTokens, times: np.ndarray, lane_map: LaneMap) -> np.ndarr
 	return np.array(values, dtype=np.float32)
 
 
-def _judgment(judgment: np.ndarray | None) -> np.ndarray | None:
+def judgment_values(judgment: np.ndarray | None) -> np.ndarray | None:
+	"""(J, 2): log window ms and score rate."""
 	if judgment is None:
 		return None
 
-	return np.column_stack([_log(judgment[:, 0]), judgment[:, 1]]).astype(np.float32)
+	return np.column_stack([clipped_log(judgment[:, 0]), judgment[:, 1]]).astype(np.float32)
 
 
-def _log(values: np.ndarray) -> np.ndarray:
+def clipped_log(values: np.ndarray) -> np.ndarray:
+	"""The log of `values` clamped to a finite range."""
 	return np.log(np.clip(values, LOG_FLOOR, LOG_CEIL))

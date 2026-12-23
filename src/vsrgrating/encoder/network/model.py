@@ -12,16 +12,18 @@ from ..inputs import (
 	LANE_FEATURES,
 	META_FEATURES,
 	PAIR_FEATURES,
+	SCROLL_FEATURES,
 	TOKEN_FEATURES,
 	Finger,
 	Flag,
 	Hand,
 	LaneState,
 )
-from .batching import LayoutBatch
+from .batching import LayoutBatch, PatchBatch
 from .blocks import Block, Valued, masked_mean, mlp, rotary
+from .patches import PatchCNN, PatchLinear
 
-INPUT_FORMATS = ("event", "event_time")
+INPUT_FORMATS = ("event", "event_time", "patch_linear", "patch_cnn")
 TIME_UNIT_MS = 100.0
 
 
@@ -45,6 +47,11 @@ class EncoderConfig:
 		if self.input_format not in INPUT_FORMATS:
 			raise ValueError(f"input_format must be in {INPUT_FORMATS}, got {self.input_format!r}")
 
+	@property
+	def patched(self) -> bool:
+		"""Whether the tokens are patches of the grid."""
+		return self.input_format in ("patch_linear", "patch_cnn")
+
 
 @dataclass(frozen=True)
 class EncodedLayout:
@@ -66,11 +73,18 @@ class ChartEncoder(nn.Module):
 		self.config = config
 		d, dl = config.d_model, config.d_lane
 
-		self.state = nn.Embedding(len(LaneState), dl)
+		if config.patched:
+			linear = config.input_format == "patch_linear"
+			self.patch = PatchLinear(dl) if linear else PatchCNN(dl)
+			self.scroll_values = Valued(len(SCROLL_FEATURES), d)
+		else:
+			self.state = nn.Embedding(len(LaneState), dl)
+
 		self.position = mlp(3, dl)
 		self.finger = nn.Embedding(len(Finger), dl)
 		self.hand = nn.Embedding(len(Hand), dl)
-		self.lane_values = Valued(len(LANE_FEATURES) + len(FINGER_FEATURES), dl)
+		if not config.patched:
+			self.lane_values = Valued(len(LANE_FEATURES) + len(FINGER_FEATURES), dl)
 
 		lane_layer = nn.TransformerEncoderLayer(
 			dl, config.lane_heads, 4 * dl, config.dropout, batch_first=True, norm_first=True
@@ -80,13 +94,14 @@ class ChartEncoder(nn.Module):
 		)
 		self.lane_out = nn.Linear(dl, d)
 
-		self.token_values = Valued(len(TOKEN_FEATURES), d)
-		self.pair_values = Valued(len(PAIR_FEATURES), d)
+		if not config.patched:
+			self.token_values = Valued(len(TOKEN_FEATURES), d)
+			self.pair_values = Valued(len(PAIR_FEATURES), d)
 
-		self.pair_first = nn.Embedding(len(Finger), d)
-		self.pair_second = nn.Embedding(len(Finger), d)
-		self.mirror = nn.Embedding(len(Flag), d)
-		self.same_fingers = nn.Embedding(len(Flag), d)
+			self.pair_first = nn.Embedding(len(Finger), d)
+			self.pair_second = nn.Embedding(len(Finger), d)
+			self.mirror = nn.Embedding(len(Flag), d)
+			self.same_fingers = nn.Embedding(len(Flag), d)
 
 		self.meta = Valued(len(META_FEATURES), d)
 		self.judgment = mlp(2, d)
@@ -106,43 +121,17 @@ class ChartEncoder(nn.Module):
 		"""Length of the chart vector."""
 		return self.config.queries * self.config.d_model
 
-	def encode_layout(self, batch: LayoutBatch, prefix_end: Tensor | None = None) -> EncodedLayout:
+	def encode_layout(
+		self, batch: LayoutBatch | PatchBatch, prefix_end: Tensor | None = None
+	) -> EncodedLayout:
 		"""Every layout pass of the batch, before pooling."""
-		b, t, lanes = batch.state.shape
-		dl = self.config.d_lane
-
-		lane = (
-			self.state(batch.state)
-			+ (
-				self.position(batch.lane_position)
-				+ self.finger(batch.lane_finger)
-				+ self.hand(batch.lane_hand)
-			)[:, None]
-			+ self.lane_values(
-				torch.cat([batch.lane, batch.finger], dim=-1),
-				torch.cat([batch.lane_known, batch.finger_known], dim=-1),
-			)
-		)
-
-		padded = (~batch.lane_mask)[:, None].expand(b, t, lanes).reshape(b * t, lanes)
-		lane_repr = self.lanes(lane.reshape(b * t, lanes, dl), src_key_padding_mask=padded)
-		lane_repr = lane_repr.reshape(b, t, lanes, dl)
-		lane_mean = masked_mean(lane_repr, batch.lane_mask[:, None, :, None], dim=2)
-
-		pair = (
-			self.pair_values(batch.pair, batch.pair_known)
-			+ (
-				self.pair_first(batch.pair_index[..., 1])
-				+ self.pair_second(batch.pair_index[..., 2])
-			)[:, None]
-		)
-		tokens = (
-			self.lane_out(lane_mean)
-			+ self.token_values(batch.token, batch.token_known)
-			+ masked_mean(pair, batch.pair_mask[:, None, :, None], dim=2)
-			+ self.mirror(batch.hands[..., 0])
-			+ self.same_fingers(batch.hands[..., 1])
-		)
+		times = None
+		if isinstance(batch, PatchBatch):
+			tokens, lane_repr = self._patch_tokens(batch)
+		else:
+			tokens, lane_repr = self._event_tokens(batch)
+			if self.config.input_format == "event_time":
+				times = batch.times
 
 		judgment = masked_mean(self.judgment(batch.judgment), batch.judgment_mask[..., None], dim=1)
 		unknown = batch.judgment_unknown[:, None]
@@ -150,7 +139,6 @@ class ChartEncoder(nn.Module):
 			unknown, self.judgment_unknown, judgment
 		)
 
-		times = batch.times if self.config.input_format == "event_time" else None
 		token_repr, meta_repr, first_meta = self._sequence(
 			tokens, meta, batch.token_mask, prefix_end, times
 		)
@@ -169,7 +157,7 @@ class ChartEncoder(nn.Module):
 
 		return self._pool(encoded.token_repr, encoded.first_meta, mask)
 
-	def forward(self, batch: LayoutBatch) -> Tensor:
+	def forward(self, batch: LayoutBatch | PatchBatch) -> Tensor:
 		"""(C, width): each chart's vector, the mean over its layout passes."""
 		vectors = self.pool(self.encode_layout(batch))
 		sums = vectors.new_zeros(batch.n_charts, vectors.shape[1])
@@ -177,6 +165,61 @@ class ChartEncoder(nn.Module):
 		counts = torch.bincount(batch.chart_of_layout, minlength=batch.n_charts)
 
 		return sums / counts[:, None]
+
+	def _event_tokens(self, batch: LayoutBatch) -> tuple[Tensor, Tensor]:
+		"""(B, T, d) tokens and (B, T, L, d_lane) lanes of the moments with an event."""
+		lane = (
+			self.state(batch.state)
+			+ self._lane_identity(batch)
+			+ self.lane_values(
+				torch.cat([batch.lane, batch.finger], dim=-1),
+				torch.cat([batch.lane_known, batch.finger_known], dim=-1),
+			)
+		)
+		lane_repr, lane_mean = self._over_lanes(lane, batch.lane_mask)
+
+		pair = (
+			self.pair_values(batch.pair, batch.pair_known)
+			+ (
+				self.pair_first(batch.pair_index[..., 1])
+				+ self.pair_second(batch.pair_index[..., 2])
+			)[:, None]
+		)
+		tokens = (
+			self.lane_out(lane_mean)
+			+ self.token_values(batch.token, batch.token_known)
+			+ masked_mean(pair, batch.pair_mask[:, None, :, None], dim=2)
+			+ self.mirror(batch.hands[..., 0])
+			+ self.same_fingers(batch.hands[..., 1])
+		)
+
+		return tokens, lane_repr
+
+	def _patch_tokens(self, batch: PatchBatch) -> tuple[Tensor, Tensor]:
+		"""(B, K, d) tokens and (B, K, L, d_lane) lanes of the patches."""
+		chart = batch.chart_of_layout
+		lane = self.patch(batch.cells)[chart] + self._lane_identity(batch)
+		lane_repr, lane_mean = self._over_lanes(lane, batch.lane_mask)
+		scroll = self.scroll_values(batch.scroll, batch.scroll_known)[chart]
+
+		return self.lane_out(lane_mean) + scroll, lane_repr
+
+	def _lane_identity(self, batch: LayoutBatch | PatchBatch) -> Tensor:
+		"""(B, 1, L, d_lane): where each lane is and which finger plays it."""
+		return (
+			self.position(batch.lane_position)
+			+ self.finger(batch.lane_finger)
+			+ self.hand(batch.lane_hand)
+		)[:, None]
+
+	def _over_lanes(self, lane: Tensor, mask: Tensor) -> tuple[Tensor, Tensor]:
+		"""Each token's lanes after attending to one another, and their mean."""
+		b, t, lanes, dl = lane.shape
+		padded = (~mask)[:, None].expand(b, t, lanes).reshape(b * t, lanes)
+		lane_repr = self.lanes(lane.reshape(b * t, lanes, dl), src_key_padding_mask=padded)
+		lane_repr = lane_repr.reshape(b, t, lanes, dl)
+
+		return lane_repr, masked_mean(lane_repr, mask[:, None, :, None], dim=2)
 
 	def _pool(self, tokens: Tensor, meta: Tensor, mask: Tensor) -> Tensor:
 		keys = torch.cat([tokens, meta[:, None]], dim=1)

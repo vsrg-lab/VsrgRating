@@ -117,6 +117,15 @@ def count_split_chords(original: Chart, scaled: Chart) -> int:
 	return sum(1 for ms, found in scaled_times.items() if counts[ms] > 1 and len(found) > 1)
 
 
+def speed_points(chart: Chart) -> tuple[np.ndarray, np.ndarray]:
+	"""Timing point starts and their speed relative to the first BPM."""
+	first_bpm = chart.timing[0].bpm
+	by_ms = {p.timestamp_ms: _sv(p.multiplier) * p.bpm / first_bpm for p in chart.timing}
+	starts = np.array(sorted(by_ms), dtype=np.int64)
+
+	return starts, np.array([by_ms[int(s)] for s in starts])
+
+
 def _mirrored_lanes(layout: Layout) -> list[int]:
 	special = sorted(layout.special_lanes or ())
 	keys = [lane for lane in range(layout.total_lanes) if lane not in special]

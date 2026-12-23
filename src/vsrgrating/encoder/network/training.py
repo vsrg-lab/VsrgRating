@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 import polars as pl
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
 from ..inputs import LayoutInput
 from .batching import collate, token_batches
@@ -199,7 +199,7 @@ def fit(
 		token_batches(n_tokens, n_layouts, config.token_budget, segment, np.random.default_rng(0))
 	)
 
-	optimizer = _optimizer(model, config)
+	optimizer = adamw(model, config.lr, config.weight_decay)
 	schedule = torch.optim.lr_scheduler.LambdaLR(
 		optimizer, lambda step: _lr_factor(step, steps, config)
 	)
@@ -208,10 +208,9 @@ def fit(
 	train_counts = train.cells.counts()
 	dev_counts = dev.cells.counts()
 
-	# Without mirrored inputs every chart is drawn as it is.
 	sources = (train.inputs, train.mirrored if train.mirrored is not None else train.inputs)
 	history: list[dict[str, float]] = []
-	best_score, best_epoch, best_state = -math.inf, -1, copy.deepcopy(model.state_dict())
+	best_loss, best_epoch, best_state = math.inf, -1, copy.deepcopy(model.state_dict())
 	losses: list[float] = []
 	clipped = updates = 0
 
@@ -248,14 +247,14 @@ def fit(
 			continue
 
 		dev_out = predict(model, dev.inputs, scaler, config.token_budget)
-		dev_loglik = float(item_loglik(dev_out, dev_items, dev.cells, dev.mu, dev.cov).sum())
+		dev_loglik = item_loglik(dev_out, dev_items, dev.cells, dev.mu, dev.cov).sum()
+		dev_loss = -float(dev_loglik) / dev.cells.n_cells
 		train_out = predict(model, train.inputs, scaler, config.token_budget)
 
 		record = {
 			"epoch": epoch,
-			"train_nll": float(np.mean(losses)),
-			"dev_loglik": dev_loglik,
-			"dev_loglik_per_cell": dev_loglik / dev.cells.n_cells,
+			"train_loss": float(np.mean(losses)),
+			"dev_loss": dev_loss,
 			"clipped": clipped / len(losses),
 			"lr": float(schedule.get_last_lr()[0]),
 			**_sigma_watch("train", train_out.sigma, train_counts),
@@ -267,8 +266,8 @@ def fit(
 		if on_epoch is not None:
 			on_epoch(epoch, record, dev_out)
 
-		if dev_loglik > best_score:
-			best_score, best_epoch = dev_loglik, epoch
+		if dev_loss < best_loss:
+			best_loss, best_epoch = dev_loss, epoch
 			best_state = copy.deepcopy(model.state_dict())
 		elif epoch - max(best_epoch, 0) >= config.patience:
 			break
@@ -322,17 +321,17 @@ def fit_stats(
 		return StatsFitResult(converged, losses, model(train_x), model(dev_x))
 
 
-def _optimizer(model: ChartItemModel, config: FitConfig) -> torch.optim.AdamW:
-	"""AdamW optimizer."""
+def adamw(model: nn.Module, lr: float, weight_decay: float) -> torch.optim.AdamW:
+	"""AdamW that decays the weight matrices only."""
 	decay = [p for p in model.parameters() if p.ndim >= 2]
 	plain = [p for p in model.parameters() if p.ndim < 2]
 
 	return torch.optim.AdamW(
 		[
-			{"params": decay, "weight_decay": config.weight_decay},
+			{"params": decay, "weight_decay": weight_decay},
 			{"params": plain, "weight_decay": 0.0},
 		],
-		lr=config.lr,
+		lr=lr,
 	)
 
 

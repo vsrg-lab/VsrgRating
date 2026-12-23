@@ -28,9 +28,7 @@ def hermite(n: int, dims: int = 1) -> tuple[Array, Array]:
 
 
 def adaptive_nodes(mode: Array, scale: Array, x_h: Array, log_w_h: Array) -> tuple[Array, Array]:
-	"""Per-person nodes theta_ph = mode_p + sqrt(2) scale_p x_h and log weights such that
-	sum_h w_ph g(theta_ph) approximates the integral of g(theta) phi(theta).
-	"""
+	"""Per-person nodes and log weights for the integral of g(theta) phi(theta)."""
 	if mode.ndim == 1:
 		theta = mode[:, None] + jnp.sqrt(2.0) * scale[:, None] * x_h[None, :]
 		log_w = (
@@ -67,7 +65,7 @@ def posterior_modes(
 	mode = start
 
 	if scan:
-		# A non-concave posterior can hold NEwton in a poor local mode.
+		# A non-concave posterior can hold Newton in a poor local mode.
 		grid = jnp.asarray(_GRID)
 		on_grid = jax.lax.map(lambda t: log_post(jnp.full_like(start, t)), grid)  # (G, persons)
 		best = grid[jnp.argmax(on_grid, axis=0)]
@@ -109,7 +107,7 @@ def _blocks(grad: Callable[[Array], Array], start: Array) -> tuple[Newton, Sprea
 
 	def factor(theta: Array) -> tuple[Array, Array, Array]:
 		# The log posterior is a sum of one-person terms, so H is block diagonal:
-		# one linearization of the gradient, then on tangent per coordinate, gives every block.
+		# one linearization of the gradient, then one tangent per coordinate, gives every block.
 		g, hvp = jax.linearize(grad, theta)
 		chol = jnp.linalg.cholesky(-jnp.stack([hvp(e) for e in basis], axis=-1))
 		diagonal = jnp.diagonal(chol, axis1=1, axis2=2)

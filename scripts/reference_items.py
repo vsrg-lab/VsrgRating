@@ -65,12 +65,10 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 			params, metrics = fit_ceiling(params, items, prior, cells, mu, cov)
 
 		out_items = as_output(params)
-		loglik = item_loglik(out_items, torch.arange(items.height, device=device), cells, mu, cov)
 		write_item_params(out / f"items_{cfg.part}.parquet", items.select("item_idx"), out_items)
 		metrics |= {
 			"items": float(items.height),
 			"fallback_items": float(fallback),
-			"total_log_expected_k": float(loglik.sum()),
 			"sigma_min": float(out_items.sigma.min()),
 			"runtime_s": time.perf_counter() - start,
 		}
@@ -104,8 +102,7 @@ def key_mode_psi(posterior: Posterior) -> pl.DataFrame:
 def per_item(
 	items: pl.DataFrame, prior: pl.DataFrame, exprs: list[pl.Expr]
 ) -> tuple[pl.DataFrame, int]:
-	"""`exprs` over the T items of each target item's key mode, in item order, or over all T
-	items where that key mode has none; and how many items took the latter."""
+	"""`exprs` over each item's key mode in T, or all of T where empty, and how many were."""
 	by_key = prior.group_by("keys").agg(exprs)
 	overall = prior.select(exprs)
 	table = items.join(by_key, on="keys", how="left", maintain_order="left")
@@ -115,8 +112,7 @@ def per_item(
 
 
 def floor_params(items: pl.DataFrame, prior: pl.DataFrame) -> tuple[np.ndarray, int]:
-	"""(I, 5) float64: each item's key-mode median of every component; and how many items took
-	every T item's median instead."""
+	"""(I, 5) float64: each item's key-mode medians, and how many items fell back to all of T."""
 	table, fallback = per_item(items, prior, [pl.col(c).median() for c in COMPONENTS])
 	return table.select(COMPONENTS).to_numpy().astype(np.float64), fallback
 
@@ -129,9 +125,7 @@ def fit_ceiling(
 	mu: torch.Tensor,
 	cov: torch.Tensor,
 ) -> tuple[torch.Tensor, dict[str, float]]:
-	"""Each item's MAP under its own cells' log E_q[k] and an independent normal prior per
-	component (that key mode's T mean and variance, as the floor falls back). Items share
-	no parameter, so one L-BFGS over all of them reaches every item's own optimum."""
+	"""Each item's MAP on its own cells, under a normal prior from its key mode in T."""
 	table, _ = per_item(
 		items,
 		prior,

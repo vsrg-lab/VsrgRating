@@ -1,5 +1,4 @@
-"""Whether ability is one dimension across key modes: the latent correlation of thetas fitted on
-two key modes apart, read against the same correlation between random halves of one key mode.
+"""Whether ability is one dimension across key modes, judged by latent correlations.
 
 uv run scripts/ability_dimension.py +experiment=random3000_ability_dimension
 """
@@ -83,8 +82,7 @@ def part_masks(data: Split, keys: np.ndarray, seed: int) -> dict[str, np.ndarray
 def person_rows(
 	refits: Refits, response: str, part: str, data: Split, mask: np.ndarray
 ) -> np.ndarray:
-	"""Every person's log likelihood on GRID under the part's own fit, flat (zero) for a person
-	with no responses in the part. Rows follow the persons of `data`."""
+	"""Each person's log likelihood on GRID under the part's own fit, zero without responses."""
 	split = subset(data, mask)
 	fitted = refit(refits, response, part, split)
 
@@ -132,8 +130,7 @@ def correlation_table(
 
 
 def judgement(table: pl.DataFrame) -> dict[str, float]:
-	"""The pre-registered rule at JUDGED responses: one dimension unless the cross-key correlation
-	falls short of the lower within-key one by more than GAP and by more than two SEs."""
+	"""The pre-registered rule: one dimension unless cross-key falls short by GAP and by two SEs."""
 	at = table.filter(pl.col("min_responses") == JUDGED)
 
 	def read(name: str, column: str) -> float:

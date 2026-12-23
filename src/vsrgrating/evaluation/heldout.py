@@ -1,4 +1,4 @@
-"""Held-out log marginal likelihood of persons no fit has seen, and paired comparisons."""
+"""Ability posteriors and log marginals of persons no fit has seen, and paired comparisons."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -82,6 +82,17 @@ def paired_difference(
 	idx = np.random.default_rng(seed).integers(0, d.size, size=(n_boot, d.size))
 
 	return float(d.sum()), float(d[idx].sum(axis=1).std())
+
+
+def per_response(
+	a: np.ndarray, b: np.ndarray, counts: np.ndarray, n_boot: int = 4000, seed: int = 0
+) -> tuple[float, float]:
+	"""b - a per response from the persons' sums, and its standard error by resampling persons."""
+	d = np.asarray(b) - np.asarray(a)
+	idx = np.random.default_rng(seed).integers(0, d.size, size=(n_boot, d.size))
+	resampled = d[idx].sum(axis=1) / counts[idx].sum(axis=1)
+
+	return float(d.sum() / counts.sum()), float(resampled.std())
 
 
 def _accumulate(fitted: Fitted, data: Split, theta_rows: Callable[[Array], Array]) -> Array:

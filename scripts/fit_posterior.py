@@ -1,5 +1,4 @@
-"""Fixed person posterior: a CNRM MAP fit on the train k-core T from several starts, the lowest
-kept, and every person's posterior N(mu, Sigma) on T at the held-out node count.
+"""Fix the person posteriors N(mu, Sigma) from the best of several CNRM MAP fits on T.
 
 uv run --env-file .env scripts/fit_posterior.py +experiment=keys4to8_posterior_d3
 uv run --env-file .env scripts/fit_posterior.py +experiment=keys4to8_posterior_d3_no6k
@@ -19,13 +18,12 @@ from scipy.stats import spearmanr
 
 from vsrgrating.config import compose_config
 from vsrgrating.data import PosteriorCells, locate_dataset, posterior_cells
-from vsrgrating.evaluation import Fitted
-from vsrgrating.evaluation.heldout import HELDOUT_NODES
+from vsrgrating.evaluation import HELDOUT_NODES, Fitted
 from vsrgrating.fitting import Refits, build_model, map_settings, refit, run_tags, write_transform
 from vsrgrating.irt.cnrm import model as cnrm
 from vsrgrating.irt.map import Model, person_summary
 from vsrgrating.readout.cnrm import difficulty
-from vsrgrating.tracking import METRICS, run_output, write_metrics
+from vsrgrating.tracking import METRICS, check_new, run_output, write_metrics
 
 RESPONSE = "acc"
 # Below this gap the 2 lowest starts count as one solution; D = 3 local optima were 4,000-5,000
@@ -79,9 +77,7 @@ def check_config(cfg: DictConfig) -> None:
 	if len(given) < 2 or len(set(given)) != len(given):
 		raise ValueError(f"posterior.init_seeds needs 2 or more distinct seeds, got {given}")
 
-	out = Path(cfg.runs_root) / cfg.name / RESPONSE
-	if out.exists():
-		raise FileExistsError(f"{out} already holds a run")
+	check_new(cfg, RESPONSE)
 
 
 def seeds(cfg: DictConfig) -> list[int]:

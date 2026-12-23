@@ -1,5 +1,4 @@
-"""A MAP fit of one split: its model and settings, its data-only start, its run tables, and
-refits that are kept as runs and read back when they already exist."""
+"""A MAP fit of one split: its settings, start and run tables, and refits kept as runs."""
 
 import json
 import time

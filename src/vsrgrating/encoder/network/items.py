@@ -1,5 +1,4 @@
-"""What training reads and writes: the fixed person posterior, the items of chosen parts with their
-charts, each chart as it was played, and tables of predicted item parameters."""
+"""What training reads and writes: person posteriors, items with charts, and item parameters."""
 
 import json
 from collections.abc import Mapping, Sequence
@@ -108,8 +107,7 @@ def load_chart(charts_root: Path, row: Mapping) -> tuple[Chart, int]:
 
 
 def write_item_params(path: Path, keys: pl.DataFrame, out: ItemOutput) -> None:
-	"""The rows of `keys` (the columns naming each item) with alpha_1..D, beta and sigma in
-	float64."""
+	"""The rows of `keys` with alpha_1..D, beta and sigma in float64."""
 	alpha = out.alpha.detach().double().cpu().numpy()
 	keys.with_columns(
 		*(pl.Series(f"alpha_{k + 1}", alpha[:, k]) for k in range(alpha.shape[1])),

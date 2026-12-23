@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .layouts import Finger, Hand, LaneMap, pairs
+from .layouts import Finger, Hand, LaneMap, lanes_of_fingers, pair_member, pairs
 from .schema import FINGER_FEATURES, LANE_FEATURES, PAIR_FEATURES, Flag, Known
 from .tokens import ChartTokens, LaneState
 
@@ -30,7 +30,7 @@ def body(tokens: ChartTokens, lane_map: LaneMap) -> Body:
 	times = tokens.times.astype(float)
 	hit = np.isin(tokens.state, _HITS)
 	holding = tokens.state == LaneState.HOLDING
-	members = _fingers(lane_map)
+	members = lanes_of_fingers(lane_map)
 
 	finger_hit = np.stack([hit[:, lanes_].any(axis=1) for lanes_ in members.values()], axis=1)
 	finger_last = _last_hit(times, finger_hit, strict=True)
@@ -115,7 +115,8 @@ def _finger_features(
 		per_finger[rows, k, 2] = np.log1p(so_far[rows] - so_far[started[rows]])
 		known[rows, k, 2] = Known.KNOWN
 
-	column = np.array([list(members).index(_finger_key(lane_map, lane)) for lane in range(lanes)])
+	keys = zip(lane_map.hand, lane_map.finger, strict=True)
+	column = np.array([list(members).index(key) for key in keys])
 	return per_finger[:, column], known[:, column]
 
 
@@ -133,8 +134,8 @@ def _pair_features(
 	bound = np.stack([holding[:, own].any(axis=1) for own in members.values()], axis=1)
 
 	for p, (hand, a, b) in enumerate(index):
-		ka = keys.index(_pair_member(members, Hand(hand), Finger(a)))
-		kb = keys.index(_pair_member(members, Hand(hand), Finger(b)))
+		ka = keys.index(pair_member(members, Hand(hand), Finger(a)))
+		kb = keys.index(pair_member(members, Hand(hand), Finger(b)))
 		ta, tb = finger_last_or_now[:, ka], finger_last_or_now[:, kb]
 		both = np.isfinite(ta) & np.isfinite(tb)
 
@@ -155,8 +156,7 @@ def _pair_features(
 
 
 def _hands(hit: np.ndarray, lane_map: LaneMap) -> np.ndarray:
-	"""(mirror, same fingers): the left hand's lanes hit are the mirror of the right hand's, and
-	each mirrored pair is played by the same finger. A BOTH lane is in either hand's set."""
+	"""Whether the hands' hit lanes mirror each other, and whether by the same fingers."""
 	lanes = hit.shape[1]
 	hand = np.array(lane_map.hand)
 	finger = np.array(lane_map.finger)
@@ -175,28 +175,8 @@ def _hands(hit: np.ndarray, lane_map: LaneMap) -> np.ndarray:
 	return flags
 
 
-def _fingers(lane_map: LaneMap) -> dict[tuple[Hand, Finger], list[int]]:
-	"""Each finger (its hand, or BOTH for a shared lane) and the lanes it plays."""
-	members: dict[tuple[Hand, Finger], list[int]] = {}
-	for lane in range(len(lane_map.hand)):
-		members.setdefault(_finger_key(lane_map, lane), []).append(lane)
-
-	return members
-
-
-def _finger_key(lane_map: LaneMap, lane: int) -> tuple[Hand, Finger]:
-	return lane_map.hand[lane], lane_map.finger[lane]
-
-
-def _pair_member(
-	members: dict[tuple[Hand, Finger], list[int]], hand: Hand, finger: Finger
-) -> tuple[Hand, Finger]:
-	return (hand, finger) if (hand, finger) in members else (Hand.BOTH, finger)
-
-
 def _last_hit(times: np.ndarray, hit: np.ndarray, strict: bool) -> np.ndarray:
-	"""(T, K): the time of the last hit of each column before each token
-	(or at it unless `strict`); inf when there is none."""
+	"""(T, K): each column's last hit before a token (or at it unless `strict`); inf if none."""
 	last = np.full(hit.shape, np.inf)
 	for k in range(hit.shape[1]):
 		at = times[hit[:, k]]

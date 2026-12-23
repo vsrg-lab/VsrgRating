@@ -26,6 +26,10 @@ class ItemOutput:
 	beta: Tensor
 	sigma: Tensor
 
+	def finite(self) -> bool:
+		"""Whether every parameter is finite."""
+		return all(bool(torch.isfinite(v).all()) for v in (self.alpha, self.beta, self.sigma))
+
 
 class ItemHead(nn.Module):
 	"""Linear map to (alpha_1..3, beta, log sigma), starting at `init` for every input."""

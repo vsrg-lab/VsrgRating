@@ -1,7 +1,7 @@
 """A chart as model input."""
 
 from .features import layout_input
-from .layouts import Finger, Hand, LaneMap, layouts, pairs
+from .layouts import Finger, Hand, LaneMap, lanes_of_fingers, layouts, pair_member, pairs
 from .schema import (
 	FINGER_FEATURES,
 	LANE_FEATURES,
@@ -32,9 +32,11 @@ __all__ = [
 	"LayoutInput",
 	"chart_stats",
 	"count_split_chords",
+	"lanes_of_fingers",
 	"layout_input",
 	"layouts",
 	"mirror",
+	"pair_member",
 	"pairs",
 	"tokenize",
 ]

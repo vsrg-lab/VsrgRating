@@ -45,8 +45,7 @@ def mlm_labels(tokens: ChartTokens, masked: np.ndarray) -> np.ndarray:
 
 
 def mask_mlm(x: LayoutInput, tokens: ChartTokens, masked: np.ndarray) -> LayoutInput:
-	"""`x` with the lane states of the masked tokens and every derived value that depends on them
-	masked."""
+	"""`x` with the masked tokens' lane states and every value derived from them masked."""
 	state = x.state.copy()
 	lane, lane_known = x.lane.copy(), x.lane_known.copy()
 	finger, finger_known = x.finger.copy(), x.finger_known.copy()
@@ -128,8 +127,7 @@ def mask_mlm(x: LayoutInput, tokens: ChartTokens, masked: np.ndarray) -> LayoutI
 
 
 def pretraining_view(x: LayoutInput) -> LayoutInput:
-	"""`x` without the token's place in the song and the song's length,
-	which tell how much of it is left."""
+	"""`x` without the song position and length, which tell how much of the song is left."""
 	token, token_known = x.token.copy(), x.token_known.copy()
 	meta, meta_known = x.meta.copy(), x.meta_known.copy()
 
@@ -151,8 +149,7 @@ def prefix_ends(n_tokens: int, segment: int, rng: np.random.Generator) -> np.nda
 
 
 def prefix_weights(n_tokens: int, segment: int, ends: np.ndarray) -> np.ndarray:
-	"""(T,) float64: 1 / P(token is supervised) for the tokens at or after their segment's prefix
-	end."""
+	"""(T,) float64: 1 / P(supervised) for the tokens from their segment's prefix end on."""
 	weights = np.zeros(n_tokens)
 	start = 0
 
@@ -168,8 +165,7 @@ def prefix_weights(n_tokens: int, segment: int, ends: np.ndarray) -> np.ndarray:
 def mask_future_holds(
 	x: LayoutInput, tokens: ChartTokens, ends: np.ndarray, segment: int
 ) -> LayoutInput:
-	"""`x` with the hold length at every hold start masked when the hold ends after its segment's
-	prefix."""
+	"""`x` with the length of every hold that ends after its segment's prefix masked."""
 	lane, lane_known = x.lane.copy(), x.lane_known.copy()
 	sizes = _segments(tokens.times.size, segment)
 	bounds = np.concatenate([[0], np.cumsum(sizes)])

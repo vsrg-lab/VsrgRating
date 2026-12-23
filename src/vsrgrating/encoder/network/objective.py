@@ -1,5 +1,4 @@
-"""The encoder's training objective: CNRM cell log likelihood under a fixed normal person posterior
-q = N(mu, Sigma)."""
+"""The training objective: CNRM log likelihood under fixed person posteriors N(mu, Sigma)."""
 
 import math
 
@@ -26,8 +25,7 @@ def expected_log_k(
 	mu: Tensor,
 	cov: Tensor,
 ) -> Tensor:
-	"""E_q[log k] per cell: closed form inside (0, 1), piecewise Gauss-Legendre over eta at the
-	endpoints."""
+	"""E_q[log k] per cell: closed form inside (0, 1), Gauss-Legendre over eta at the endpoints."""
 	interior, one, m, v = _prepare(x, g, log_dg, alpha, beta, sigma, mu, cov)
 	g, log_dg = _interior_only(interior, g, log_dg)
 	inside = -_HALF_LOG_2PI - torch.log(sigma) + log_dg - ((g - m) ** 2 + v) / (2.0 * sigma**2)
@@ -114,7 +112,7 @@ def _check(
 
 
 def _interior_only(interior: Tensor, g: Tensor, log_dg: Tensor) -> tuple[Tensor, Tensor]:
-	# The endpoint cells' G values are never used, but aNaN there would still posion
+	# The endpoint cells' G values are never used, but a NaN there would still poison
 	# the gradient of the discarded branch.
 	zero = torch.zeros_like(g)
 	return torch.where(interior, g, zero), torch.where(interior, log_dg, zero)

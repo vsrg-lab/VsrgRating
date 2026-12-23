@@ -148,8 +148,7 @@ def _choose_units(
 	key_items: dict[int, int | None] | None,
 	rng: np.random.Generator,
 ) -> tuple[pl.DataFrame, int]:
-	"""Mapset units among the core's NM charts, drawn up to `target` charts, and how many were
-	eligible. With `key_items`, only its key modes give units."""
+	"""Up to `target` charts' mapsets among the core's NM charts, and how many were eligible."""
 	if target == 0:
 		return pl.DataFrame(schema=UNIT_SCHEMA), 0
 

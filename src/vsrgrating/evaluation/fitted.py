@@ -1,5 +1,4 @@
-"""A finished fit read back from its run directory as a point estimate in the model's
-coordinates."""
+"""A finished fit read back from its run directory as a point estimate."""
 
 import json
 from dataclasses import dataclass

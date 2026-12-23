@@ -56,7 +56,7 @@ from vsrgrating.encoder.network import (
 	predict,
 	write_item_params,
 )
-from vsrgrating.tracking import run_output, write_metrics
+from vsrgrating.tracking import check_new, run_output, write_metrics
 
 PARTS = ("train", "dev")
 # osu!mania narrows every window but the first by 3 ms per OD point.
@@ -162,14 +162,6 @@ def model_label(cfg: DictConfig) -> str:
 	raise ValueError(f"model.kind must be encoder or stats, got {cfg.model.kind!r}")
 
 
-def check_new(cfg: DictConfig, label: str) -> None:
-	"""Fails before any data is read when the local run already exists."""
-	out = Path(cfg.runs_root) / cfg.name / label
-
-	if not cfg.tracking.mlflow and out.exists():
-		raise FileExistsError(f"{out} already holds a run")
-
-
 def read_charts(charts_root: Path, table: pl.DataFrame) -> tuple[list[Chart], int]:
 	"""Every item's chart as played, and the chords the rate changes split."""
 	charts, split = [], 0
@@ -191,8 +183,7 @@ def part_of(posterior: Posterior, table: pl.DataFrame, part: str, device: torch.
 
 
 def train_subset(table: pl.DataFrame, fraction: float, draw: int) -> pl.DataFrame:
-	"""`table` with the train rows of only a `fraction` of each stratum's train mapsets, drawn by
-	`draw`; the other parts' rows untouched."""
+	"""`table` keeping a `fraction` of each stratum's train mapsets, drawn by `draw`."""
 	if not 0.0 < fraction <= 1.0:
 		raise ValueError(f"fraction must be in (0, 1], got {fraction}")
 	if fraction == 1.0:
@@ -266,8 +257,8 @@ def train_encoder(
 
 	def on_epoch(epoch: int, record: dict[str, float], dev_out: ItemOutput) -> None:
 		print(
-			f"epoch {epoch}: train {record['train_nll']:.5f},"
-			f" dev {record['dev_loglik_per_cell']:.5f} per cell, clipped {record['clipped']:.2f}",
+			f"epoch {epoch}: train {record['train_loss']:.5f},"
+			f" dev {record['dev_loss']:.5f}, clipped {record['clipped']:.2f}",
 			flush=True,
 		)
 
@@ -313,8 +304,7 @@ def train_encoder(
 		"parameters": float(sum(p.numel() for p in model.parameters())),
 		"best_epoch": float(result.best_epoch),
 		"epochs": float(int(result.history[-1]["epoch"]) + 1),
-		"dev_loglik": best["dev_loglik"],
-		"dev_loglik_per_cell": best["dev_loglik_per_cell"],
+		"dev_loss": best["dev_loss"],
 		**checks,
 	}
 	series = {name: [h[name] for h in result.history] for name in result.history[0]}
@@ -388,7 +378,7 @@ def train_stats(
 	metrics = {
 		"converged": float(result.converged),
 		"evaluations": float(len(result.losses)),
-		"train_nll": result.losses[-1],
+		"train_loss": result.losses[-1],
 	}
 
 	return {}, metrics, {"loss": result.losses}
@@ -447,12 +437,12 @@ def dev_rates(
 	table = pl.DataFrame(keys, schema=["beatmap_id", "rate_group"], orient="row")
 	write_item_params(out / "dev_rates.parquet", table, predicted)
 
-	return {"dev_rates_finite": float(_finite(predicted))}
+	return {"dev_rates_finite": float(predicted.finite())}
 
 
 def differences(name: str, variant: ItemOutput, base: ItemOutput) -> dict[str, float]:
 	"""Whether `variant` is finite, and its largest and mean absolute gap to `base` per output."""
-	record = {f"{name}_finite": float(_finite(variant))}
+	record = {f"{name}_finite": float(variant.finite())}
 	gaps = {
 		"alpha": variant.alpha - base.alpha,
 		"beta": variant.beta - base.beta,
@@ -464,10 +454,6 @@ def differences(name: str, variant: ItemOutput, base: ItemOutput) -> dict[str, f
 		record[f"{name}_{part}_mean_gap"] = float(gap.abs().mean())
 
 	return record
-
-
-def _finite(out: ItemOutput) -> bool:
-	return all(bool(torch.isfinite(v).all()) for v in (out.alpha, out.beta, out.sigma))
 
 
 if __name__ == "__main__":

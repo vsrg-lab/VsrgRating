@@ -28,8 +28,7 @@ _SUMMARY_CHUNK = 4096
 
 @dataclass(frozen=True)
 class MAPConfig:
-	"""Quadrature, optimizer (Adam with cosine decay), node re-centring schedule, and the seed of
-	the start's extra alpha axes."""
+	"""Quadrature, Adam with cosine decay, node re-centering, and the extra axes' seed."""
 
 	n_nodes: int
 	steps: int
@@ -108,8 +107,7 @@ class Model:
 		return zoi_beta.log_k(x, theta, picked)
 
 	def log_prior(self, params: dict[str, Array], scale: float) -> Array:
-		"""ZOI: the paper's h(tau) at tau(z), no Jacobian (MAP). CNRM: N(0, scale) everywhere,
-		plus the transform's smoothness penalty (P-spline only)."""
+		"""ZOI: the paper's h(tau), no Jacobian. CNRM: N(0, scale) and the P-spline's penalty."""
 		if self.family == "cnrm":
 			assert self.transform is not None
 
@@ -269,8 +267,7 @@ def person_summary(
 	n_nodes: int,
 	start: Array | None = None,
 ) -> tuple[Array, Array, Array]:
-	"""Each person's log marginal likelihood, posterior mean and covariance at `params`, by adaptive
-	Gauss-Hermite around the posterior mode. Without `start` the modes are sought from zero."""
+	"""Each person's log marginal, posterior mean and covariance, modes from `start` or 0."""
 	cells = _cells(person, item, x)
 	x_h, log_w_h = hermite(n_nodes, model.dims)
 
@@ -355,7 +352,7 @@ def _chunked_joint(
 	nodes: Array,
 ) -> Array:
 	"""log L_p at every node, shape (persons, nodes), summed over fixed-size chunks of cells."""
-	# The (cells, nodes) array of 11^3 nodes does not fit; padded cells goto a sentinel person.
+	# The (cells, nodes) array of 11^3 nodes does not fit; padded cells go to a sentinel person.
 	pad = (-x.size) % _SUMMARY_CHUNK
 	person = np.concatenate([person, np.full(pad, n_persons)])
 	item = np.concatenate([item, np.zeros(pad, dtype=item.dtype)])

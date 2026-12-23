@@ -1,9 +1,0 @@
-defaults:
-  - tracking: local
-  - _self_
-
-name: ???
-part: ???
-runs_root: runs
-gains: {}
-paired_seeds: false

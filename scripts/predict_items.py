@@ -13,7 +13,7 @@ import numpy as np
 import polars as pl
 import torch
 import typer
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import OmegaConf
 
 from vsrgrating.config import compose_config
 from vsrgrating.encoder.inputs import (
@@ -40,7 +40,7 @@ from vsrgrating.encoder.network import (
 	predict,
 	write_item_params,
 )
-from vsrgrating.tracking import run_output, write_metrics
+from vsrgrating.tracking import check_new, run_output, write_metrics
 
 
 def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> None:
@@ -81,19 +81,11 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 
 		metrics = {
 			"items": float(items.table.height),
-			"finite": float(_finite(predicted)),
+			"finite": float(predicted.finite()),
 			"sigma_min": float(predicted.sigma.min()),
 			"runtime_s": time.perf_counter() - start,
 		}
 		write_metrics(out, tags, metrics, {})
-
-
-def check_new(cfg: DictConfig, label: str) -> None:
-	"""Fails before any data is read when the local run already exists."""
-	out = Path(cfg.runs_root) / cfg.name / label
-
-	if not cfg.tracking.mlflow and out.exists():
-		raise FileExistsError(f"{out} already holds a run")
 
 
 def read_tokens(charts_root: Path, table: pl.DataFrame) -> list[ChartTokens]:
@@ -127,10 +119,6 @@ def predict_stats(
 
 	with torch.no_grad():
 		return model.to(device).eval()(torch.as_tensor(rows, dtype=torch.float64, device=device))
-
-
-def _finite(out: ItemOutput) -> bool:
-	return all(bool(torch.isfinite(v).all()) for v in (out.alpha, out.beta, out.sigma))
 
 
 if __name__ == "__main__":

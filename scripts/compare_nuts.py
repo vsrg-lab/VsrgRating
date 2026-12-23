@@ -92,8 +92,7 @@ def check_halves(halves: list[list[int]], chains: int) -> None:
 
 
 def coord_table(point: ItemParams, summary: pl.DataFrame) -> pl.DataFrame:
-	"""Per coordinate: MAP's distance from the posterior mean and median in posterior sds, and
-	the share of items whose MAP lies inside the 90% interval."""
+	"""MAP's distance from the posterior center in sds, and its share inside the 90% interval."""
 	rows = []
 	for coord, value in zip(COORDS, point, strict=True):
 		s = summary.filter(pl.col("coord") == coord).sort("item_idx")
@@ -119,8 +118,7 @@ def readout_tables(
 	grid: tuple[float, ...],
 	halves: list[list[int]],
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-	"""b50 rank agreement per y: MAP against the NUTS posterior median of b50, the two chain
-	halves against each other (the noise floor), and MAP against b50 at the posterior mean."""
+	"""b50 rank agreement per y: MAP with NUTS, and two halves of the chains with each other."""
 	chains, n_draws, n_items = draws.b.shape
 	flat = ItemParams(*(jnp.asarray(v.reshape(-1)) for v in draws))
 	rows, items = [], {"item_idx": np.arange(n_items)}

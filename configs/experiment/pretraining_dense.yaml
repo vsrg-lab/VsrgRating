@@ -1,0 +1,23 @@
+# @package _global_
+name: pretraining_dense
+part: valid
+rows:
+  irt:
+    - runs/keys4to8_reference/ceiling-valid
+  mean:
+    - runs/keys4to8_reference/floor-valid
+  stats:
+    - runs/keys4to8_items/holdout_dense_stats-lbfgs-valid
+  scratch:
+    - runs/keys4to8_items/holdout_dense-lr0.001-seed20261125-valid
+    - runs/keys4to8_items/holdout_dense-lr0.001-seed20261126-valid
+    - runs/keys4to8_items/holdout_dense-lr0.001-seed20261127-valid
+  both:
+    - runs/keys4to8_items/holdout_dense-pre-mlm_load-L6-seed20261127-1-lr0.0003-seed20261125-valid
+    - runs/keys4to8_items/holdout_dense-pre-mlm_load-L6-seed20261128-1-lr0.0003-seed20261126-valid
+    - runs/keys4to8_items/holdout_dense-pre-mlm_load-L6-seed20261129-1-lr0.0003-seed20261127-valid
+comparisons:
+  - [scratch, both]
+item_subsets:
+  dense: runs/holdout_dense_items/region.parquet
+  rest: runs/holdout_dense_items/rest.parquet

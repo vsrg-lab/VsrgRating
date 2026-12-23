@@ -1,5 +1,4 @@
-"""CNRM d(y): how far the boundary where P(Y >= y | theta) = 1/2 lies from the population's
-centre, on every chart's own ability axis. It is b^{1/2}(y) in one dimension. Larger is harder."""
+"""CNRM d(y): the ability along alpha where P(Y >= y | theta) = 1/2. Larger is harder."""
 
 import jax.numpy as jnp
 import numpy as np

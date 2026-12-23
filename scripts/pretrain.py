@@ -33,7 +33,7 @@ from vsrgrating.encoder.pretrain import (
 	load_corpus,
 	pretrain,
 )
-from vsrgrating.tracking import run_output, write_metrics
+from vsrgrating.tracking import check_new, run_output, write_metrics
 
 LOSSES = {(True, True): "mlm_load", (False, True): "load", (True, False): "mlm"}
 CALIBRATED = ("w_mlm", "w_load_tok", "w_load_pool", "clip")
@@ -101,14 +101,6 @@ def run_label(cfg: DictConfig) -> str:
 			return f"{label}-ext{max(cfg.branches):g}"
 
 	raise ValueError(f"mode must be calibrate or train, got {cfg.mode!r}")
-
-
-def check_new(cfg: DictConfig, label: str) -> None:
-	"""Fails before any data is read when the local run already exists."""
-	out = Path(cfg.runs_root) / cfg.name / label
-
-	if not cfg.tracking.mlflow and out.exists():
-		raise FileExistsError(f"{out} already holds a run")
 
 
 def pretrain_config(
@@ -249,8 +241,7 @@ def progress(planned: int) -> OnStep:
 
 
 def training_record(result: PretrainResult) -> Record:
-	"""Each branch's watch scores and each line's clip rate and step time as metrics; every
-	line's step records and the watch curve as series."""
+	"""Watch scores, clip rates and step times as metrics, their courses as series."""
 	lines: dict[str, list[dict[str, float | str]]] = {}
 
 	for record in result.history:

@@ -88,8 +88,7 @@ def layouts(lanes: int) -> tuple[LaneMap, ...]:
 
 
 def pairs(lane_map: LaneMap) -> np.ndarray:
-	"""(hand, finger a, finger b) for every pair of fingers within one hand, a < b;
-	a BOTH lane's finger belongs to either hand."""
+	"""(hand, finger a, finger b) for every a < b in a hand; a BOTH finger is in either hand."""
 	rows = []
 	for hand in (Hand.LEFT, Hand.RIGHT):
 		fingers = sorted(
@@ -102,6 +101,22 @@ def pairs(lane_map: LaneMap) -> np.ndarray:
 		rows += [(hand, a, b) for a, b in combinations(fingers, 2)]
 
 	return np.array(rows, dtype=np.int8).reshape(-1, 3)
+
+
+def lanes_of_fingers(lane_map: LaneMap) -> dict[tuple[Hand, Finger], list[int]]:
+	"""Each finger (its hand, or BOTH for a shared lane) and the lanes it plays."""
+	members: dict[tuple[Hand, Finger], list[int]] = {}
+	for lane, key in enumerate(zip(lane_map.hand, lane_map.finger, strict=True)):
+		members.setdefault(key, []).append(lane)
+
+	return members
+
+
+def pair_member(
+	members: dict[tuple[Hand, Finger], list[int]], hand: Hand, finger: Finger
+) -> tuple[Hand, Finger]:
+	"""The key of a hand's finger in `members`, or of the shared lane's finger standing in."""
+	return (hand, finger) if (hand, finger) in members else (Hand.BOTH, finger)
 
 
 def _parse(layout: str) -> LaneMap:

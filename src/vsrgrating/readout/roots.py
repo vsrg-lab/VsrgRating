@@ -18,8 +18,8 @@ def increasing_root(
 	above = np.ones_like(center)
 
 	for _ in range(EXPANSIONS):
-		short_low = _finite(fn(center - below)) >= target
-		short_high = _finite(fn(center + above)) <= target
+		short_low = finite(fn(center - below)) >= target
+		short_high = finite(fn(center + above)) <= target
 		if not (short_low.any() or short_high.any()):
 			break
 
@@ -32,14 +32,14 @@ def increasing_root(
 	high = center + above
 	for _ in range(BISECTIONS):
 		mid = 0.5 * (low + high)
-		rising = _finite(fn(mid)) < target
+		rising = finite(fn(mid)) < target
 		low = np.where(rising, mid, low)
 		high = np.where(rising, high, mid)
 
 	return 0.5 * (low + high)
 
 
-def _finite(values: ArrayLike) -> np.ndarray:
+def finite(values: ArrayLike) -> np.ndarray:
 	"""A comparison against NaN is silently false and would close the wrong bracket."""
 	out = np.asarray(values)
 	if not np.isfinite(out).all():

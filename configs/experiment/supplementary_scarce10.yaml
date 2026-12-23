@@ -1,9 +1,0 @@
-# @package _global_
-# Rows for the 10% configurations are added on the command line once their learning rates are chosen.
-name: supplementary_scarce10
-rows:
-  null_baseline:
-    - runs/keys4to8_gain_floor
-  oracle:
-    - runs/keys4to8_gain_ceiling
-paired_seeds: true

@@ -153,8 +153,7 @@ class ChartEncoder(nn.Module):
 		return self._pool(encoded.token_repr, encoded.meta_repr, encoded.mask)
 
 	def pool_prefix(self, encoded: EncodedLayout, prefix_end0: Tensor) -> Tensor:
-		"""(B, queries * d_model): the pooling of the first segment's meta token and notes
-		0..prefix_end0 only, which see nothing later under a prefix mask."""
+		"""(B, queries * d_model): the pooling of the first segment's notes 0..prefix_end0 only."""
 		t = encoded.token_repr.shape[1]
 		index = torch.arange(t, device=prefix_end0.device)
 		mask = encoded.mask & (index[None] <= prefix_end0[:, None])

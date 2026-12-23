@@ -148,8 +148,7 @@ def token_batches(
 	segment: int,
 	rng: np.random.Generator,
 ) -> list[np.ndarray]:
-	"""Chart indices grouped so that a batch's layouts, padded to its longest, stay within
-	`budget` encoder tokens."""
+	"""Chart indices in batches whose padded layouts stay within `budget` encoder tokens."""
 	jitter = rng.uniform(0.9, 1.1, n_tokens.size)
 	order = np.argsort(n_tokens * jitter, kind="stable")
 

@@ -1,5 +1,4 @@
-"""Q5': what reading one number costs each player. On charts held back from a player's ability
-estimate, does the player's own predicted order follow their results better than d's order?"""
+"""Whether a player's own predicted order of charts follows their results better than d's."""
 
 import jax.numpy as jnp
 import numpy as np
@@ -70,8 +69,7 @@ def halves(rng: np.random.Generator, data: Split) -> tuple[np.ndarray, np.ndarra
 
 
 def margin(fitted: Fitted, cells: Split, theta: np.ndarray) -> np.ndarray:
-	"""(alpha . theta + beta - G(y)) / sigma for each cell:
-	in the same order as P(Y >= y | theta)."""
+	"""(alpha . theta + beta - G(y)) / sigma per cell, in the order of P(Y >= y | theta)."""
 	assert fitted.model.transform is not None and fitted.raw is not None
 
 	g, _ = fitted.model.transform.apply(fitted.raw, jnp.asarray(BOUNDARY))
@@ -111,8 +109,7 @@ def summary(
 	nulls: list[pl.DataFrame],
 	rng: np.random.Generator,
 ) -> dict[str, str | float]:
-	"""Both medians, the mean personal gain with a person bootstrap SE,
-	and the same under the null."""
+	"""Medians and mean of the personal gain with a bootstrap SE, observed and null."""
 	seen = readable(observed.filter(keep))
 	gain = (seen["personal"] - seen["by_d"]).to_numpy()
 	boot = rng.choice(gain, (BOOTSTRAP, gain.size)).mean(axis=1)

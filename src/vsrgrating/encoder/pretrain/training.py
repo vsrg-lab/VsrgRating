@@ -11,6 +11,7 @@ import torch
 from torch import Tensor, nn
 from torch.utils.data import DataLoader, Dataset
 
+from ..network import adamw
 from .data import (
 	Augment,
 	LoadBatch,
@@ -103,7 +104,7 @@ def pretrain(
 ) -> PretrainResult:
 	"""The main line at a constant rate after warmup."""
 	device = next(model.parameters()).device
-	optimizer = _optimizer(model, config)
+	optimizer = adamw(model, config.lr, config.weight_decay)
 	base, step = config.updates, 0
 
 	if resume is not None:
@@ -208,7 +209,7 @@ def calibrate(
 		config, w_mlm=1.0, w_load_tok=1.0, w_load_pool=1.0, clip=float("inf"), mlm=True, load=True
 	)
 
-	optimizer = _optimizer(model, ones)
+	optimizer = adamw(model, ones.lr, ones.weight_decay)
 	warm = max(1, round(config.warmup * config.updates))
 	valid = _valid(corpus, device)
 	schedule = _schedule(corpus, ones, model, warm + steps)
@@ -400,19 +401,6 @@ def _constant(warm: int) -> Callable[[int], float]:
 
 def _decaying(warm: int, start: int, steps: int) -> Callable[[int], float]:
 	return lambda step: wsd_factor(step, warm, start, steps)
-
-
-def _optimizer(model: nn.Module, config: PretrainConfig) -> torch.optim.AdamW:
-	decay = [p for p in model.parameters() if p.ndim >= 2]
-	plain = [p for p in model.parameters() if p.ndim < 2]
-
-	return torch.optim.AdamW(
-		[
-			{"params": decay, "weight_decay": config.weight_decay},
-			{"params": plain, "weight_decay": 0.0},
-		],
-		lr=config.lr,
-	)
 
 
 def _set_lr(optimizer: torch.optim.Optimizer, lr: float) -> None:

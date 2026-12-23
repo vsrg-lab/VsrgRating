@@ -1,23 +1,4 @@
-"""Monotone response-scale transforms for the CNRM.
-
-The CNRM censors Y* ~ N(alpha theta + beta, sigma^2) to [0, 1] and maps it to the response with a
-strictly increasing v. The paper takes v linear, which after normalization is the identity on
-every item. Here v stays shared by all items and only its shape is freed: G = v^{-1} takes a
-response x to Y*'s scale, defined on s = log(1 - x) through a local exponent q(s) > 0,
-
-    log(1 - G(x)) = h(s) = -int_s^0 q(r) dr,    log G'(x) = h(s) + log q(s) - s.
-
-- linear: q = 1, G(x) = x (the paper).
-- boxcox: q constant, 1 - G(x) = (1 - x)^q (Box-Cox on the distance to the ceiling).
-- spline: q piecewise linear over knots in s, held at its first value below the first knot,
-  so the ceiling keeps a power-law tail. q = softplus(raw) at the knots.
-- pspline: the same interpolation with q = exp(raw) at many knots, and a second-difference
-  penalty on log q (Eilers & Marx, 1996) instead of a hand-picked knot count. The penalty's null
-  space is log q linear in s, which contains every constant q (Box-Cox); `penalty` is its weight.
-
-G(0) = 0 and G(1) = 1 for every q, so no part of G can trade off against an item's
-(alpha, beta, sigma) and the censoring points stay at 0 and 1.
-"""
+"""Monotone response-scale transforms G shared by all items, with G(0) = 0 and G(1) = 1."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -35,8 +16,7 @@ _SOFTPLUS_INV_1 = float(np.log(np.e - 1.0))
 
 @dataclass(frozen=True)
 class TransformSpec:
-	"""Which transform, the spline's knots in s = log(1 - x) (increasing, last one 0), and the
-	P-spline's penalty weight."""
+	"""The kind of transform, its knots in s = log(1 - x) up to 0, and the P-spline's penalty."""
 
 	kind: str
 	knots: tuple[float, ...] = ()
@@ -59,8 +39,7 @@ class TransformSpec:
 
 	@classmethod
 	def from_config(cls, raw: Mapping[str, Any]) -> Self:
-		"""{kind: spline, knots: {start, stop, num}}, the same with `penalty` for pspline, or
-		{kind: linear} / {kind: boxcox}."""
+		"""A `kind`, with `knots: {start, stop, num}` for the splines and `penalty` for pspline."""
 		knots = raw.get("knots")
 		penalty = float(raw.get("penalty", 0.0))
 		if knots is None:
@@ -87,13 +66,13 @@ class TransformSpec:
 		return jnp.interp(s, jnp.asarray(self.knots), self._knot_exponent(raw))
 
 	def log_penalty(self, raw: Array) -> Array:
-		"""-penalty / 2 * sum of squared second differences of log q over the knots (pspline);
-		zero for the other kinds. Read as a second-order random-walk prior on log q."""
+		"""-penalty / 2 * sum of squared second differences of log q (pspline); zero otherwise."""
 		if self.kind != "pspline":
 			return jnp.zeros(())
 		d2 = raw[2:] - 2.0 * raw[1:-1] + raw[:-2]
 		return -0.5 * self.penalty * jnp.sum(d2**2)
 
+	# With h(s) = -int_s^0 q(r) dr: log(1 - G(x)) = h(s), log G'(x) = h(s) + log q(s) - s.
 	def apply(self, raw: Array, x: Array) -> tuple[Array, Array]:
 		"""G(x) and log G'(x) for interior responses 0 < x < 1."""
 		s = jnp.log1p(-x)

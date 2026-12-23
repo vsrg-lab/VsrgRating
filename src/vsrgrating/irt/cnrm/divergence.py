@@ -7,8 +7,7 @@ from scipy.special import log_ndtr, ndtr
 def censored_normal_kl(
 	mean_p: np.ndarray, sd_p: np.ndarray, mean_q: np.ndarray, sd_q: np.ndarray
 ) -> np.ndarray:
-	"""KL(p || q) of two normals censored to [0, 1]: the point masses at 0 and 1 plus the density
-	between them. The response scale gives the same value, since p and q share G."""
+	"""KL(p || q) of two normals censored to [0, 1], the same on any shared response scale."""
 	a, b = -mean_p / sd_p, (1.0 - mean_p) / sd_p
 	zero, one = ndtr(a), ndtr(-b)
 	masses = zero * (log_ndtr(a) - log_ndtr(-mean_q / sd_q)) + one * (

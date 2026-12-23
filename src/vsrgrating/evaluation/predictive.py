@@ -1,5 +1,6 @@
-"""Posterior predictive checks near the ceiling."""
+"""Each response's posterior predictive distribution: its median and its shape near 1."""
 
+from collections.abc import Callable
 from functools import partial
 
 import jax
@@ -12,12 +13,15 @@ from ..data import Split
 from ..irt.cnrm import model as cnrm
 from ..irt.map import Cells, Model
 from ..irt.zoi_beta import model as zoi_beta
+from ..readout.roots import finite
+from ..readout.zoi_beta import exceedance
 from .fitted import Fitted
 from .heldout import Posterior
 
 T_GRID = np.linspace(-6.0, 16.0, 2200)  # logit(x): x from 0.0025 to 1 - 1e-7
 N_THETA = 9
 CHUNK = 256
+BISECTIONS = 50
 
 
 def cell_predictive(
@@ -68,6 +72,42 @@ def cell_predictive(
 	}
 
 	return pl.DataFrame(out)
+
+
+def median_response(fitted: Fitted, data: Split, posterior: Posterior) -> np.ndarray:
+	"""The median of each cell's response given its person's posterior."""
+	if isinstance(fitted.item, cnrm.ItemParams):
+		assert fitted.model.transform is not None and fitted.raw is not None
+		spec, raw = fitted.model.transform, fitted.raw
+		alpha = np.asarray(fitted.item.alpha)[data.item].reshape(data.x.size, -1)
+		theta = posterior.mean[data.person].reshape(data.x.size, -1)
+		center = (alpha * theta).sum(axis=1) + np.asarray(fitted.item.beta)[data.item]
+
+		return _bisect(
+			lambda y: finite(spec.apply(raw, jnp.asarray(y))[0]) < finite(center), center.size
+		)
+
+	z, w = np.polynomial.hermite.hermgauss(N_THETA)
+	weights = w / np.sqrt(np.pi)
+	item = zoi_beta.ItemParams(*(jnp.asarray(v)[data.item, None] for v in fitted.item))
+	mean, sd = posterior.mean[data.person], posterior.sd[data.person]
+	theta = jnp.asarray(mean[:, None] + np.sqrt(2.0) * sd[:, None] * z)
+
+	def below(y: np.ndarray) -> np.ndarray:
+		return finite(exceedance(item, theta, jnp.asarray(y[:, None]))) @ weights > 0.5
+
+	return _bisect(below, data.x.size)
+
+
+def _bisect(below: Callable[[np.ndarray], np.ndarray], size: int) -> np.ndarray:
+	"""Where each of `size` points of [0, 1] stops being below its target."""
+	low, high = np.zeros(size), np.ones(size)
+	for _ in range(BISECTIONS):
+		mid = 0.5 * (low + high)
+		rising = below(mid)
+		low, high = np.where(rising, mid, low), np.where(rising, high, mid)
+
+	return 0.5 * (low + high)
 
 
 @partial(jax.jit, static_argnames=("model",))

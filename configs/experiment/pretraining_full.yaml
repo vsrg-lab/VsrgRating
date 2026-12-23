@@ -1,0 +1,46 @@
+# @package _global_
+name: pretraining_full
+part: valid
+rows:
+  irt:
+    - runs/keys4to8_reference/ceiling-valid
+  mean:
+    - runs/keys4to8_reference/floor-valid
+  stats:
+    - runs/keys4to8_items/keys4to8_stats-lbfgs-valid
+  scratch:
+    - runs/keys4to8_items/keys4to8_scratch_corpus_full-lr0.001-seed20261125-valid
+    - runs/keys4to8_items/keys4to8_scratch_corpus_full-lr0.001-seed20261126-valid
+    - runs/keys4to8_items/keys4to8_scratch_corpus_full-lr0.001-seed20261127-valid
+  both:
+    - runs/keys4to8_items/keys4to8_pretrained_full-pre-mlm_load-L6-seed20261127-1-lr0.0003-seed20261125-valid
+    - runs/keys4to8_items/keys4to8_pretrained_full-pre-mlm_load-L6-seed20261128-1-lr0.0003-seed20261126-valid
+    - runs/keys4to8_items/keys4to8_pretrained_full-pre-mlm_load-L6-seed20261129-1-lr0.0003-seed20261127-valid
+  mlm:
+    - runs/keys4to8_items/keys4to8_pretrained_full-pre-mlm-L6-seed20261127-1-lr0.0001-seed20261125-valid
+    - runs/keys4to8_items/keys4to8_pretrained_full-pre-mlm-L6-seed20261128-1-lr0.0001-seed20261126-valid
+    - runs/keys4to8_items/keys4to8_pretrained_full-pre-mlm-L6-seed20261129-1-lr0.0001-seed20261127-valid
+  clp:
+    - runs/keys4to8_items/keys4to8_pretrained_full-pre-load-L6-seed20261127-1-lr0.0001-seed20261125-valid
+    - runs/keys4to8_items/keys4to8_pretrained_full-pre-load-L6-seed20261128-1-lr0.0001-seed20261126-valid
+    - runs/keys4to8_items/keys4to8_pretrained_full-pre-load-L6-seed20261129-1-lr0.0001-seed20261127-valid
+  scratch_lr1e-4:
+    - runs/keys4to8_items/keys4to8_scratch_corpus_full-lr0.0001-seed20261125-valid
+    - runs/keys4to8_items/keys4to8_scratch_corpus_full-lr0.0001-seed20261126-valid
+    - runs/keys4to8_items/keys4to8_scratch_corpus_full-lr0.0001-seed20261127-valid
+  both_lr1e-4:
+    - runs/keys4to8_items/keys4to8_pretrained_full-pre-mlm_load-L6-seed20261127-1-lr0.0001-seed20261125-valid
+    - runs/keys4to8_items/keys4to8_pretrained_full-pre-mlm_load-L6-seed20261128-1-lr0.0001-seed20261126-valid
+    - runs/keys4to8_items/keys4to8_pretrained_full-pre-mlm_load-L6-seed20261129-1-lr0.0001-seed20261127-valid
+comparisons:
+  - [stats, scratch]
+  - [scratch, both]
+  - [scratch, mlm]
+  - [scratch, clp]
+  - [mlm, both]
+  - [clp, both]
+  - [scratch_lr1e-4, both_lr1e-4]
+  - [scratch_lr1e-4, mlm]
+  - [scratch_lr1e-4, clp]
+  - [mlm, both_lr1e-4]
+  - [clp, both_lr1e-4]

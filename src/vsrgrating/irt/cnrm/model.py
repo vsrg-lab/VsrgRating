@@ -23,11 +23,7 @@ def log_k(
 	item: ItemParams,
 	scale: tuple[Array, Array] | None = None,
 ) -> Array:
-	"""Log probability at the endpoints and log density inside.
-
-	`scale` is (G(x), log G'(x)) from a response-scale transform (TransformSpec.apply), evaluated
-	at the interior responses; None is the paper's linear v, G(x) = x.
-	"""
+	"""Log mass at 0 and 1, log density inside; `scale` is (G, log G') at x, None for G(x) = x."""
 	if item.alpha.ndim > item.beta.ndim:
 		mu = (item.alpha * theta).sum(axis=-1) + item.beta
 	else:

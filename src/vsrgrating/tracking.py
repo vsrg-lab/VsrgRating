@@ -20,18 +20,20 @@ METRICS = "metrics.json"
 
 @contextmanager
 def run_output(cfg: DictConfig, overrides: Sequence[str], part: str) -> Generator[Path]:
-	"""A directory for one part's outputs (a response, or what a run judges jointly), starting
-	with config.yaml and overrides.yaml.
-
-	- local: `runs_root/name/part`, staged and renamed into place only when the run succeeds.
-	- mlflow: a temporary directory uploaded with metrics.json to the run `<name>-<part>`
-	when the run succeeds; a failed run leaves it FAILED.
-	"""
+	"""A directory for one part's outputs, kept as a local run or an MLflow run on success."""
 	run = _mlflow_run if cfg.tracking.mlflow else _local_run
 	with run(cfg, part) as out:
 		OmegaConf.save(cfg, out / "config.yaml")
 		OmegaConf.save(OmegaConf.create(list(overrides)), out / "overrides.yaml")
 		yield out
+
+
+def check_new(cfg: DictConfig, label: str) -> None:
+	"""Fails before any data is read when the local run already exists."""
+	out = Path(cfg.runs_root) / cfg.name / label
+
+	if not cfg.tracking.mlflow and out.exists():
+		raise FileExistsError(f"{out} already holds a run")
 
 
 def write_metrics(
@@ -51,9 +53,8 @@ def write_metrics(
 
 @contextmanager
 def _local_run(cfg: DictConfig, part: str) -> Generator[Path]:
+	check_new(cfg, part)
 	target = Path(cfg.runs_root) / cfg.name / part
-	if target.exists():
-		raise FileExistsError(f"{target} already holds a run")
 
 	staging = target.with_name(f".staging-{part}-{os.getpid()}")
 	staging.mkdir(parents=True)

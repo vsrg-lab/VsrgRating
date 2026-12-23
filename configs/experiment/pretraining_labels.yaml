@@ -1,0 +1,43 @@
+# @package _global_
+name: pretraining_labels
+part: valid
+rows:
+  irt:
+    - runs/keys4to8_reference/ceiling-valid
+  mean:
+    - runs/keys4to8_reference/floor-valid
+  stats_10:
+    - runs/keys4to8_items/keys4to8_scarce_stats-lbfgs-f0.1-d0-valid
+    - runs/keys4to8_items/keys4to8_scarce_stats-lbfgs-f0.1-d1-valid
+    - runs/keys4to8_items/keys4to8_scarce_stats-lbfgs-f0.1-d2-valid
+  scratch_10:
+    - runs/keys4to8_items/keys4to8_scarce-lr0.0003-seed20261125-f0.1-d0-valid
+    - runs/keys4to8_items/keys4to8_scarce-lr0.0003-seed20261126-f0.1-d1-valid
+    - runs/keys4to8_items/keys4to8_scarce-lr0.0003-seed20261127-f0.1-d2-valid
+  both_10:
+    - runs/keys4to8_items/keys4to8_scarce-pre-mlm_load-L6-seed20261127-1-lr0.001-seed20261125-f0.1-d0-valid
+    - runs/keys4to8_items/keys4to8_scarce-pre-mlm_load-L6-seed20261128-1-lr0.001-seed20261126-f0.1-d1-valid
+    - runs/keys4to8_items/keys4to8_scarce-pre-mlm_load-L6-seed20261129-1-lr0.001-seed20261127-f0.1-d2-valid
+  stats_30:
+    - runs/keys4to8_items/keys4to8_scarce_stats-lbfgs-f0.3-d0-valid
+    - runs/keys4to8_items/keys4to8_scarce_stats-lbfgs-f0.3-d1-valid
+    - runs/keys4to8_items/keys4to8_scarce_stats-lbfgs-f0.3-d2-valid
+  scratch_30:
+    - runs/keys4to8_items/keys4to8_scarce-lr0.0003-seed20261125-f0.3-d0-valid
+    - runs/keys4to8_items/keys4to8_scarce-lr0.0003-seed20261126-f0.3-d1-valid
+    - runs/keys4to8_items/keys4to8_scarce-lr0.0003-seed20261127-f0.3-d2-valid
+  both_30:
+    - runs/keys4to8_items/keys4to8_scarce-pre-mlm_load-L6-seed20261127-1-lr0.001-seed20261125-f0.3-d0-valid
+    - runs/keys4to8_items/keys4to8_scarce-pre-mlm_load-L6-seed20261128-1-lr0.001-seed20261126-f0.3-d1-valid
+    - runs/keys4to8_items/keys4to8_scarce-pre-mlm_load-L6-seed20261129-1-lr0.001-seed20261127-f0.3-d2-valid
+  permuted_30:
+    - runs/keys4to8_items/perminit_scarce-pre-perm-L6-seed20261127-1-lr0.001-seed20261125-f0.3-d0-valid
+    - runs/keys4to8_items/perminit_scarce-pre-perm-L6-seed20261128-1-lr0.001-seed20261126-f0.3-d1-valid
+    - runs/keys4to8_items/perminit_scarce-pre-perm-L6-seed20261129-1-lr0.001-seed20261127-f0.3-d2-valid
+comparisons:
+  - [stats_10, scratch_10]
+  - [scratch_10, both_10]
+  - [stats_30, scratch_30]
+  - [scratch_30, both_30]
+  - [permuted_30, both_30]
+  - [scratch_30, permuted_30]

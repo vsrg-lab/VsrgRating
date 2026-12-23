@@ -16,7 +16,6 @@ from urc_converter import UrcError, parse, scale_rate, write
 TEST_SALT = "vsrgrating-test-2026-11-20"
 TEST_MODULUS = 10_000
 TEST_THRESHOLD = 1_000
-TEST_FRACTION = TEST_THRESHOLD / TEST_MODULUS
 
 # The 7K dan course mapsets, held out so the final evaluation can check the course order.
 TEST_PINNED_MAPSETS: frozenset[int] = frozenset({450069, 450649, 451788, 895138, 930218, 1220647})

@@ -207,8 +207,7 @@ def weighted_rate(flipped: np.ndarray, gap: np.ndarray) -> np.ndarray:
 
 
 def abilities(fitted: Fitted, data: Split, items: np.ndarray, persons: np.ndarray) -> np.ndarray:
-	"""Each person's posterior mean from responses outside the set, so the null sees no leak;
-	NaN for a person with none."""
+	"""Each person's posterior mean from responses outside the set; NaN for a person with none."""
 	inside = np.zeros(data.n_items, dtype=bool)
 	inside[items] = True
 

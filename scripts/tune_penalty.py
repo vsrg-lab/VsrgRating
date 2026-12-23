@@ -47,7 +47,7 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 
 	with run_output(cfg, overrides, "_".join(cfg.responses)) as out:
 		tune, exponent, joint_ll = sweep(base, settings, splits, penalties)
-		joint, best = joint_table(joint_ll)
+		joint, best = joint_table(joint_ll, sum(held.x.size for _, held in splits.values()))
 		chosen = one_se(joint, best)
 		print(f"held-out maximum: {best:g}, chosen penalty: {chosen:g}", flush=True)
 
@@ -66,8 +66,7 @@ def base_spec(cfg: DictConfig) -> TransformSpec:
 
 
 def check_held(splits: Splits) -> None:
-	"""The joint held-out adds each person's responses, so every response holds out the same
-	persons."""
+	"""Every response must hold out the same persons, since the joint held-out adds them up."""
 	held = [h.person_idx for _, h in splits.values()]
 	if any(not np.array_equal(held[0], h) for h in held[1:]):
 		raise ValueError("the responses hold out different persons")
@@ -88,7 +87,8 @@ def sweep(
 			exponents.append(exponent.with_columns(response=pl.lit(response)))
 			lls.append(ll)
 			print(
-				f"penalty {penalty:g} {response}: held-out {row['heldout_loglik']:.1f}", flush=True
+				f"penalty {penalty:g} {response}: held-out loss {row['heldout_loss']:.5f}",
+				flush=True,
 			)
 		joint[penalty] = np.sum(lls, axis=0)
 
@@ -115,8 +115,7 @@ def fit_and_score(
 	unit = dataclasses.replace(spec, penalty=1.0)
 	row = {
 		"penalty": spec.penalty,
-		"heldout_loglik": float(ll.sum()),
-		"per_cell": float(ll.sum() / held.x.size),
+		"heldout_loss": float(-ll.sum() / held.x.size),
 		"roughness": float(-2.0 * unit.log_penalty(raw)),
 		"best_loss": result.best_loss,
 		"best_step": result.best_step,
@@ -134,30 +133,29 @@ def fit_and_score(
 	return row, exponent, ll
 
 
-def joint_table(joint: dict[float, np.ndarray]) -> tuple[pl.DataFrame, float]:
-	"""Per penalty, the joint held-out and its paired difference from the best; and the best."""
+def joint_table(joint: dict[float, np.ndarray], n_cells: int) -> tuple[pl.DataFrame, float]:
+	"""The best penalty, and how much further from the truth in KL per response each other is."""
 	best = max(joint, key=lambda p: joint[p].sum())
 	rows = []
 
+	# The SE of the sum, not of the ratio: the one-SE choice was made on it and lies near a tie.
+
 	for penalty, ll in sorted(joint.items()):
 		diff, se = paired_difference(joint[best], ll)
-		rows.append(
-			{"penalty": penalty, "heldout_loglik": float(ll.sum()), "diff_vs_best": diff, "se": se}
-		)
+		rows.append({"penalty": penalty, "kl_increase": -diff / n_cells, "se": se / n_cells})
 
 	return pl.DataFrame(rows), best
 
 
 def one_se(joint: pl.DataFrame, best: float) -> float:
-	"""From the best penalty, step to larger ones while the held-out stays within one paired SE
-	of the best, and keep the last. Near the optimum the curve is flat and its maximum alone
-	drifts to the smallest penalty tried; stepping only through neighbors keeps one badly
-	converged fit further out from being picked."""
+	"""The largest penalty reached from the best one in steps that stay within one paired SE."""
+	# The curve is flat near its best, whose place drifts to the smallest penalty tried; stopping at
+	# the first failure keeps a badly converged fit further out from being picked.
 	chosen = best
-	larger = joint.filter(pl.col("penalty") > best).select("penalty", "diff_vs_best", "se")
+	larger = joint.filter(pl.col("penalty") > best).select("penalty", "kl_increase", "se")
 
-	for penalty, diff, se in larger.iter_rows():
-		if diff < -se:
+	for penalty, increase, se in larger.iter_rows():
+		if increase > se:
 			break
 		chosen = penalty
 

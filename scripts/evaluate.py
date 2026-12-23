@@ -1,4 +1,4 @@
-"""Compare finished fits on held-out persons and near the ceiling, one response at a time.
+"""Compare finished fits on held-out persons: KL reduction, MAE and item difficulty.
 
 uv run scripts/evaluate.py +experiment=core300_family
 """
@@ -13,23 +13,29 @@ import typer
 from omegaconf import DictConfig
 
 from vsrgrating.config import compose_config
+from vsrgrating.criteria import readouts
+from vsrgrating.criteria.personal_order import halves
 from vsrgrating.data import Split, load_split, locate_dataset, subset
 from vsrgrating.evaluation import (
 	Fitted,
 	cell_predictive,
 	load_run,
 	locate_run,
-	paired_difference,
+	median_response,
+	per_response,
 	person_posterior,
 	shape,
 )
+from vsrgrating.irt.cnrm import model as cnrm
 from vsrgrating.tracking import run_output, write_metrics
 
 THRESHOLDS = {
 	"acc": (0.8, 0.9, 0.95, 0.98, 0.99, 0.995, 0.999),
 	"score": (0.5, 0.7, 0.8, 0.9, 0.95, 0.99, 0.999),
 }
-NEAR_CEILING = 0.003  # 1 - x below this counts as "just under the ceiling"
+DIFFICULTY_Y = {"acc": 0.95, "score": 0.85}
+COLLAPSED_SIGMA = 0.002
+HALVES_SEED = 20261223
 
 
 def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> None:
@@ -54,7 +60,16 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 		judged = judged_cells(test, train, cfg.min_train_responses)
 
 		with run_output(cfg, overrides, response) as out:
-			tables = {"heldout": heldout(runs, cfg.reference, judged)}
+			table = heldout(runs, cfg.reference, judged)
+			table = table.join(
+				accuracy(runs, cfg.reference, judged), on="run", maintain_order="left"
+			)
+			readable = np.bincount(train.item, minlength=train.n_items) >= (
+				cfg.min_train_responses or 1
+			)
+			order = difficulty_order(runs, cfg.reference, readable, DIFFICULTY_Y[response])
+			table = table.join(order, on="run", maintain_order="left")
+			tables = {"heldout": table}
 			tables["heldout_breakdown"] = breakdown(runs, cfg.reference, judged, keys)
 
 			if judged is not test:
@@ -92,24 +107,24 @@ def judged_cells(test: Split, train: Split, min_train_responses: int | None) -> 
 
 
 def heldout(runs: list[Fitted], reference: str, test: Split) -> pl.DataFrame:
-	"""Each fit's held-out log marginal likelihood, paired over persons against the reference and
-	against the run listed before it."""
+	"""Per response, how much closer each fit is to the true response distribution in KL."""
+	# The true distribution's entropy cancels in a difference of held-out log likelihoods, so its
+	# expectation is KL(truth || other) - KL(truth || run); neither KL alone is known.
 	ll = {r.name: person_posterior(r, test).log_marginal for r in runs}
+	counts = np.bincount(test.person, minlength=test.n_persons)
 	rows = []
 
 	for previous, r in zip([runs[0], *runs], runs, strict=False):
-		diff, se = paired_difference(ll[reference], ll[r.name])
-		step, step_se = paired_difference(ll[previous.name], ll[r.name])
+		reduction, se = per_response(ll[reference], ll[r.name], counts)
+		step, step_se = per_response(ll[previous.name], ll[r.name], counts)
 
 		rows.append(
 			{
 				"run": r.name,
 				"estimator": r.kind,
-				"heldout_loglik": float(ll[r.name].sum()),
-				"per_cell": float(ll[r.name].sum() / test.x.size),
-				"diff": diff,
+				"kl_reduction": reduction,
 				"se": se,
-				"step_diff": step,
+				"kl_reduction_step": step,
 				"step_se": step_se,
 			}
 		)
@@ -117,22 +132,81 @@ def heldout(runs: list[Fitted], reference: str, test: Split) -> pl.DataFrame:
 	return pl.DataFrame(rows)
 
 
+def accuracy(runs: list[Fitted], reference: str, test: Split) -> pl.DataFrame:
+	"""MAE of the median on each half of a person's responses, ability from the other half."""
+	first, second = (subset(test, h) for h in halves(np.random.default_rng(HALVES_SEED), test))
+	assert np.array_equal(first.person_idx, second.person_idx)
+
+	counts = np.zeros(first.n_persons, dtype=np.int64)
+	error = {r.name: np.zeros(first.n_persons) for r in runs}
+	for known, cells in ((first, second), (second, first)):
+		counts += np.bincount(cells.person, minlength=cells.n_persons)
+		for r in runs:
+			median = median_response(r, cells, person_posterior(r, known))
+			miss = 100.0 * np.abs(median - cells.x)
+			error[r.name] += np.bincount(cells.person, miss, cells.n_persons)
+
+	rows = []
+	for previous, r in zip([runs[0], *runs], runs, strict=False):
+		diff, se = per_response(error[reference], error[r.name], counts)
+		step, step_se = per_response(error[previous.name], error[r.name], counts)
+		rows.append(
+			{
+				"run": r.name,
+				"mae": float(error[r.name].sum() / counts.sum()),
+				"mae_diff": diff,
+				"mae_se": se,
+				"mae_step": step,
+				"mae_step_se": step_se,
+				"mae_cells": int(counts.sum()),
+				"mae_persons": first.n_persons,
+			}
+		)
+
+	return pl.DataFrame(rows)
+
+
+def difficulty_order(
+	runs: list[Fitted], reference: str, readable: np.ndarray, y: float
+) -> pl.DataFrame:
+	"""Spearman of item difficulty with the reference and with the run listed before."""
+	found = {r.name: readouts.of(r, (y,)) for r in runs}
+	keep = readable & np.all([ok for _, ok in found.values()], axis=0)
+	for r in runs:
+		if isinstance(r.item, cnrm.ItemParams):
+			keep &= np.asarray(r.item.sigma) >= COLLAPSED_SIGMA
+
+	order = {}
+	for name, (values, _) in found.items():
+		key = next(k for k in values if k.startswith(("d(", "b50(")))
+		order[name] = {"d": values[key]}
+
+	names = list(order)
+	return pl.DataFrame(
+		[
+			{
+				"run": name,
+				"d_spearman": readouts.agreement(order[reference], order[name], keep)["d"],
+				"d_spearman_step": readouts.agreement(order[previous], order[name], keep)["d"],
+				"d_items": int(keep.sum()),
+			}
+			for previous, name in zip([names[0], *names], names, strict=False)
+		]
+	)
+
+
 def heldout_metrics(table: pl.DataFrame) -> dict[str, float]:
 	return {
 		f"{key}.{row['run']}": row[key]
 		for row in table.iter_rows(named=True)
-		for key in ("heldout_loglik", "diff", "se")
+		for key in ("kl_reduction", "se", "mae", "d_spearman")
 	}
 
 
 def breakdown(runs: list[Fitted], reference: str, test: Split, keys: np.ndarray) -> pl.DataFrame:
-	"""Where the held-out difference comes from: key modes, and the cells just under 1."""
-	u = 1.0 - test.x
-	near = (u > 0.0) & (u < NEAR_CEILING)
-	subsets = {"all": np.ones(test.x.size, dtype=bool), f"without 0<1-x<{NEAR_CEILING}": ~near}
-
-	for k in np.unique(keys[test.item]):
-		subsets[f"{k}K"] = keys[test.item] == k
+	"""The KL reduction by key mode."""
+	subsets = {"all": np.ones(test.x.size, dtype=bool)}
+	subsets |= {f"{k}K": keys[test.item] == k for k in np.unique(keys[test.item])}
 
 	ref = next(r for r in runs if r.name == reference)
 	rows = []
@@ -140,14 +214,21 @@ def breakdown(runs: list[Fitted], reference: str, test: Split, keys: np.ndarray)
 	for label, mask in subsets.items():
 		sub = subset(test, mask)
 		base = person_posterior(ref, sub).log_marginal
+		counts = np.bincount(sub.person, minlength=sub.n_persons)
 
 		for r in runs:
 			if r.name == reference:
 				continue
 
-			diff, se = paired_difference(base, person_posterior(r, sub).log_marginal)
+			reduction, se = per_response(base, person_posterior(r, sub).log_marginal, counts)
 			rows.append(
-				{"cells": label, "n_cells": int(mask.sum()), "run": r.name, "diff": diff, "se": se}
+				{
+					"cells": label,
+					"n_cells": int(mask.sum()),
+					"run": r.name,
+					"kl_reduction": reduction,
+					"se": se,
+				}
 			)
 
 	return pl.DataFrame(rows)

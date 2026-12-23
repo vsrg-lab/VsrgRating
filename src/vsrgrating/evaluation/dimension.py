@@ -26,8 +26,7 @@ class Bivariate:
 
 
 def latent_correlation(first: np.ndarray, second: np.ndarray, grid: np.ndarray) -> Bivariate:
-	"""Maximum likelihood mean, sd and correlation from the same persons' grid log likelihoods
-	in 2 parts, each shaped (persons, grid)."""
+	"""ML mean, sd and correlation from the same persons' (persons, grid) log likelihoods twice."""
 	args = _prepare(first, second, grid)
 	weights = jnp.ones(first.shape[0])
 	offset = float(first.max(axis=1).sum() + second.max(axis=1).sum())

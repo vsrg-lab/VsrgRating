@@ -1,9 +1,4 @@
-"""ZOI-Beta readouts on the theta scale, each at a response level y. Larger is harder.
-
-- b*(y): the interior mean is y.
-- b~(y): the mean response, endpoints included, is y.
-- b50(y): P(Y >= y | theta) = 1/2.
-"""
+"""ZOI-Beta readouts on the theta scale at a response level y. Larger is harder."""
 
 import jax
 import jax.numpy as jnp
@@ -17,32 +12,32 @@ from .roots import increasing_root
 
 
 def b_star(item: ItemParams, y: float) -> np.ndarray:
-	"""Each item's b*(y)."""
+	"""b*(y): the theta where the interior mean is y."""
 	return (np.log(y / (1.0 - y)) - np.asarray(item.b)) / np.exp(np.asarray(item.log_a))
 
 
 def b_tilde(item: ItemParams, y: float) -> np.ndarray:
-	"""Each item's b~(y), solved in a·theta like b50."""
+	"""b~(y): the theta where the mean response, endpoints included, is y."""
 	guess = np.log(y / (1.0 - y)) - np.asarray(item.b)
 	root = increasing_root(lambda s: _mean_response(item, jnp.asarray(s)), y, guess)
 
 	return root / np.exp(np.asarray(item.log_a))
 
 
-def exceedance(item: ItemParams, theta: Array, y: float) -> Array:
+def exceedance(item: ItemParams, theta: Array, y: float | Array) -> Array:
 	"""P(Y >= y | theta): the mass at 1 plus the interior mass above y."""
 	return _exceedance(item, jnp.exp(item.log_a) * theta, y)
 
 
 def b50(item: ItemParams, y: float) -> np.ndarray:
-	"""Each item's b50(y), started from where the interior mean is y."""
+	"""b50(y): the theta where P(Y >= y | theta) = 1/2."""
 	guess = np.log(y / (1.0 - y)) - np.asarray(item.b)
 	root = increasing_root(lambda s: _exceedance(item, jnp.asarray(s), y), 0.5, guess)
 
 	return root / np.exp(np.asarray(item.log_a))
 
 
-def _exceedance(item: ItemParams, a_theta: Array, y: float) -> Array:
+def _exceedance(item: ItemParams, a_theta: Array, y: float | Array) -> Array:
 	p_one, p_interior = _masses(item, a_theta)
 	eta = a_theta + item.b
 	alpha = jnp.exp((eta + item.omega) / 2.0)

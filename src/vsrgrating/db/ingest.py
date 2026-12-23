@@ -83,11 +83,7 @@ def pool_flags(dump_path: Path) -> tuple[bool, bool]:
 
 
 def declared_columns(header: list[str]) -> list[str]:
-	"""Column names from a mysqldump CREATE TABLE block, in order.
-
-	Index and constraint lines start with a keyword rather than a backtick, so
-	they are skipped.
-	"""
+	"""Column names from a mysqldump CREATE TABLE block, in order."""
 	names: list[str] = []
 	inside = False
 

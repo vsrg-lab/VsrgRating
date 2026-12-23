@@ -1,5 +1,4 @@
-"""A chart as tokens: 1 token per integer millisecond holding any chart event, with each lane's
-state there and the scroll speed around it."""
+"""A chart as tokens: one per millisecond with an event, holding lane states and scroll speed."""
 
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -167,8 +166,7 @@ def _states(
 def _speed(
 	chart: Chart, times: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-	"""Scroll speed and position at each token, and the speed's range and change count since the
-	previous token."""
+	"""Speed and position at each token, and the speed's range and changes since the last."""
 	points = chart.timing
 	starts = np.array([point.timestamp_ms for point in points], dtype=np.int64)
 	values = np.array([_sv(point.multiplier) * point.bpm for point in points]) / points[0].bpm

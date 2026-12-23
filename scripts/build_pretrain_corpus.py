@@ -1,5 +1,4 @@
-"""Pick the ranked and loved osu!mania charts pretraining may read, set a watch split aside, and
-fit the input and load scalers on the rest.
+"""Pick the charts pretraining may read, hold out a watch split, and fit scalers on the rest.
 
 uv run scripts/build_pretrain_corpus.py
 """
@@ -147,8 +146,7 @@ def check_rates(
 
 
 def split_watch(charts: pl.DataFrame, cfg: DictConfig) -> pl.DataFrame:
-	"""Each mapset to `watch` by a salted hash, and train charts sharing content with a watch
-	chart dropped."""
+	"""Mapsets hashed to `watch`, and train charts sharing content with a watch chart dropped."""
 	salt = cfg.salt
 
 	def watched(set_id: int) -> bool:

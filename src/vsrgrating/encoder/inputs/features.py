@@ -1,5 +1,4 @@
-"""One layout's model input: the tokens of a chart with lane, finger, finger-pair and two-hand
-features computed for that hand and finger assignment."""
+"""One layout's model input: a chart's tokens with lane, finger, pair and two-hand features."""
 
 import numpy as np
 

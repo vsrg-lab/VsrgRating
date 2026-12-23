@@ -5,7 +5,16 @@ from dataclasses import dataclass
 import numpy as np
 from urc_converter import Chart, NoteType
 
-from ..inputs import ChartTokens, Finger, Hand, LaneMap, LaneState, pairs
+from ..inputs import (
+	ChartTokens,
+	Finger,
+	Hand,
+	LaneMap,
+	LaneState,
+	lanes_of_fingers,
+	pair_member,
+	pairs,
+)
 
 LOAD_TAUS = (0.25, 1.0, 4.0, 16.0, 64.0)
 FINGER_STREAMS = ("press", "release", "hold")
@@ -50,7 +59,7 @@ def layout_load(tokens: ChartTokens, lane_map: LaneMap, past: bool = False) -> L
 	seconds = tokens.times / 1000.0
 	press = np.isin(tokens.state, _HITS)
 	release = _release_counts(tokens)
-	members = _fingers(lane_map)
+	members = lanes_of_fingers(lane_map)
 
 	finger_press = np.stack([press[:, own].sum(axis=1) for own in members.values()], axis=1)
 	finger_hit = finger_press > 0
@@ -65,8 +74,8 @@ def layout_load(tokens: ChartTokens, lane_map: LaneMap, past: bool = False) -> L
 	pair_events = []
 
 	for hand, a, b in index:
-		ka = keys.index(_pair_member(members, Hand(hand), Finger(a)))
-		kb = keys.index(_pair_member(members, Hand(hand), Finger(b)))
+		ka = keys.index(pair_member(members, Hand(hand), Finger(a)))
+		kb = keys.index(pair_member(members, Hand(hand), Finger(b)))
 		hit_a, hit_b = finger_hit[:, ka], finger_hit[:, kb]
 
 		pair_events.append(
@@ -82,7 +91,6 @@ def layout_load(tokens: ChartTokens, lane_map: LaneMap, past: bool = False) -> L
 			)
 		)
 
-	# One pass over time for every event stream at once.
 	k, p = len(keys), len(index)
 	events = np.concatenate(
 		[_each_tau(finger_press), _each_tau(finger_release), *pair_events], axis=1
@@ -109,8 +117,7 @@ def chart_load(chart: Chart, tokens: ChartTokens, past: bool = False) -> ChartLo
 
 
 def _visual(chart: Chart, tokens: ChartTokens, past: bool) -> np.ndarray:
-	"""(T, 7, 5) on a timeline of the token times and the speed changes between the first
-	and last token."""
+	"""(T, 7, 5) on a timeline of the token times and the speed changes between them."""
 	first, last = int(tokens.times[0]), int(tokens.times[-1])
 	starts, speeds = _speeds(chart)
 	inside = (starts >= first) & (starts <= last)
@@ -152,8 +159,7 @@ def _visual(chart: Chart, tokens: ChartTokens, past: bool) -> np.ndarray:
 
 
 def _discrete(axis: np.ndarray, weights: np.ndarray, past: bool) -> np.ndarray:
-	"""(N, E, 5): (1/tau) sum w exp(-|axis_i - axis_k| / tau) over the events strictly after each
-	point, or with `past` at or before it."""
+	"""(N, E, 5): (1/tau) sum w exp(-|gap| / tau) over events after each point, or up to it."""
 	taus = np.array(LOAD_TAUS)
 	w = weights / taus
 	out = np.zeros(w.shape)
@@ -171,8 +177,7 @@ def _discrete(axis: np.ndarray, weights: np.ndarray, past: bool) -> np.ndarray:
 
 
 def _continuous(seconds: np.ndarray, level: np.ndarray, past: bool) -> np.ndarray:
-	"""(N, E, 5): (1/tau) integral g(u) exp(-|u - t_k| / tau) du from each point to the last one,
-	or with `past` from the first to it."""
+	"""(N, E, 5): (1/tau) integral g exp(-|gap| / tau) from each point on, or up to it."""
 	taus = np.array(LOAD_TAUS)
 	decay = np.exp(-np.diff(seconds)[:, None, None] / taus)
 	g = level[..., None]
@@ -195,8 +200,7 @@ def _transition_weights(
 	last_from: np.ndarray,
 	last_to: np.ndarray,
 ) -> np.ndarray:
-	"""(N, 5): hits of `to` whose previous hit of the pair was `from`'s, each weighted by
-	exp(-gap / tau) so a move after a long rest counts little."""
+	"""(N, 5): exp(-gap / tau) at hits of `to` whose previous hit of the pair was `from`'s."""
 	taus = np.array(LOAD_TAUS)
 	moved = hit_to & ~hit_from & (last_to < last_from)
 	gap = np.where(moved, seconds - np.where(np.isfinite(last_from), last_from, 0.0), np.inf)
@@ -271,17 +275,3 @@ def _speeds(chart: Chart) -> tuple[np.ndarray, np.ndarray]:
 
 def _log_abs(speed: float) -> float:
 	return float(np.log(np.clip(abs(speed), _LOG_FLOOR, _LOG_CEIL)))
-
-
-def _fingers(lane_map: LaneMap) -> dict[tuple[Hand, Finger], list[int]]:
-	members: dict[tuple[Hand, Finger], list[int]] = {}
-	for lane, key in enumerate(zip(lane_map.hand, lane_map.finger, strict=True)):
-		members.setdefault(key, []).append(lane)
-
-	return members
-
-
-def _pair_member(
-	members: dict[tuple[Hand, Finger], list[int]], hand: Hand, finger: Finger
-) -> tuple[Hand, Finger]:
-	return (hand, finger) if (hand, finger) in members else (Hand.BOTH, finger)

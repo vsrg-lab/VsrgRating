@@ -1,0 +1,10 @@
+# @package _global_
+name: keys4to8_patch_cnn
+scaler: data/pretrain/osu_ranked/f810ff14191e/scaler.pt
+model:
+  kind: encoder
+  encoder:
+    input_format: patch_cnn
+fit:
+  patience: 60
+  token_budget: 20000

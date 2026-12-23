@@ -10,8 +10,8 @@ import polars as pl
 import torch
 from torch import Tensor, nn
 
-from ..inputs import LayoutInput
-from .batching import collate, token_batches
+from ..inputs import PATCH_MS, LayoutInput, PatchChart, cut_patches
+from .batching import LayoutBatch, PatchBatch, collate, collate_patches, token_batches
 from .heads import ChartItemModel, ItemOutput, StatsModel
 from .items import Posterior
 from .objective import expected_log_k, log_expected_k
@@ -19,6 +19,8 @@ from .scaling import Scaler
 
 # Response-count bands of an item for the sigma watch, by its cells in the posterior run.
 SIGMA_BANDS = ((10, 19), (20, 99), (100, None))
+
+type ChartInputs = Sequence[LayoutInput] | PatchChart
 
 
 @dataclass(frozen=True)
@@ -64,8 +66,8 @@ class FitConfig:
 class TrainData:
 	"""Charts in item order as tensors (mu (N, D), cov (N, D, D), float64)."""
 
-	inputs: Sequence[Sequence[LayoutInput]]
-	mirrored: Sequence[Sequence[LayoutInput]] | None
+	inputs: Sequence[ChartInputs]
+	mirrored: Sequence[ChartInputs] | None
 	cells: CellTensors
 	mu: Tensor
 	cov: Tensor
@@ -144,7 +146,7 @@ def item_loglik(
 
 def predict(
 	model: ChartItemModel,
-	charts: Sequence[Sequence[LayoutInput]],
+	charts: Sequence[ChartInputs],
 	scaler: Scaler,
 	token_budgets: int,
 	judgment_unknown: bool = False,
@@ -164,7 +166,7 @@ def predict(
 
 	with torch.no_grad():
 		for chosen in batches:
-			batch = collate([charts[i] for i in chosen], scaler, float(judgment_unknown), None)
+			batch = _batch([charts[i] for i in chosen], None, scaler, float(judgment_unknown), None)
 			out = model(batch.to(device))
 			index = torch.as_tensor(chosen, device=device)
 
@@ -194,7 +196,7 @@ def fit(
 	generator = torch.Generator().manual_seed(config.seed)
 
 	n_tokens, n_layouts = _sizes(train.inputs)
-	segment = model.encoder.config.segment
+	segment, patched = model.encoder.config.segment, model.encoder.config.patched
 	steps = config.max_epochs * len(
 		token_batches(n_tokens, n_layouts, config.token_budget, segment, np.random.default_rng(0))
 	)
@@ -224,7 +226,8 @@ def fit(
 		for chosen in batches:
 			flips = rng.random(chosen.size) < config.mirror
 			charts = [sources[int(f)][i] for i, f in zip(chosen, flips, strict=True)]
-			batch = collate(charts, scaler, config.judgment_drop, generator).to(device)
+			shifts = rng.integers(0, PATCH_MS, chosen.size) if patched else None
+			batch = _batch(charts, shifts, scaler, config.judgment_drop, generator).to(device)
 
 			out = model(batch)
 
@@ -347,9 +350,34 @@ def _lr_factor(step: int, steps: int, config: FitConfig) -> float:
 	return floor + (1 - floor) * 0.5 * (1 + math.cos(math.pi * progress))
 
 
-def _sizes(charts: Sequence[Sequence[LayoutInput]]) -> tuple[np.ndarray, np.ndarray]:
-	n_tokens = np.array([layouts_[0].state.shape[0] for layouts_ in charts])
-	n_layouts = np.array([len(layouts_) for layouts_ in charts])
+def _batch(
+	charts: Sequence[ChartInputs],
+	shifts: np.ndarray | None,
+	scaler: Scaler,
+	judgment_drop: float,
+	generator: torch.Generator | None,
+) -> LayoutBatch | PatchBatch:
+	"""One batch of charts of one kind, each patch grid starting its shift (0 if None) early."""
+	patched = [chart for chart in charts if isinstance(chart, PatchChart)]
+	if not patched:
+		events = [chart for chart in charts if not isinstance(chart, PatchChart)]
+		return collate(events, scaler, judgment_drop, generator)
+
+	starts = np.zeros(len(charts), dtype=np.int64) if shifts is None else shifts
+	cut = [cut_patches(chart, int(shift)) for chart, shift in zip(patched, starts, strict=True)]
+
+	return collate_patches(cut, scaler, judgment_drop, generator)
+
+
+def _sizes(charts: Sequence[ChartInputs]) -> tuple[np.ndarray, np.ndarray]:
+	"""Tokens (patches at shift 0) and layouts of each chart."""
+	sizes = [
+		(chart.n_patches(), chart.n_layouts)
+		if isinstance(chart, PatchChart)
+		else (chart[0].state.shape[0], len(chart))
+		for chart in charts
+	]
+	n_tokens, n_layouts = np.array(sizes).T
 
 	return n_tokens, n_layouts
 

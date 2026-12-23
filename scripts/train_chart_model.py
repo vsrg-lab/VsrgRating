@@ -10,6 +10,7 @@ import hashlib
 import math
 import time
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Annotated
@@ -26,16 +27,16 @@ from vsrgrating.data import RATE_GROUP_RATES
 from vsrgrating.encoder.inputs import (
 	STATS_FEATURES,
 	ChartTokens,
-	LayoutInput,
+	PatchChart,
+	chart_inputs,
 	chart_stats,
-	layout_input,
-	layouts,
 	mirror,
 	tokenize,
 )
 from vsrgrating.encoder.network import (
 	CellTensors,
 	ChartEncoder,
+	ChartInputs,
 	ChartItemModel,
 	EncoderConfig,
 	FitConfig,
@@ -63,7 +64,6 @@ PARTS = ("train", "dev")
 OD_STEP_MS = 3.0
 SUBSET_SALT = "vsrgrating-label-scarcity-2026-12-11"
 
-type Charts = list[list[LayoutInput]]
 type Record = tuple[dict[str, str], dict[str, float], dict[str, list[float]]]
 
 
@@ -235,9 +235,11 @@ def train_encoder(
 	torch.manual_seed(cfg.fit.seed)
 	device = train.cells.x.device
 
-	inputs = [inputs_of(t) for t in tokens]
-	mirrored = [inputs_of(tokenize(mirror(chart))) for chart in charts]
-	scaler, config, weights = encoder_start(cfg, [x for i in train.rows for x in inputs[i]])
+	patched = EncoderConfig(**cfg.model.encoder).patched
+	inputs = chart_inputs(charts, tokens, patched)
+	flipped = [mirror(chart) for chart in charts]
+	mirrored = chart_inputs(flipped, [tokenize(chart) for chart in flipped], patched)
+	scaler, config, weights = encoder_start(cfg, [inputs[i] for i in train.rows])
 
 	encoder = ChartEncoder(config)
 	if weights is not None:
@@ -276,11 +278,12 @@ def train_encoder(
 	)
 	write_item_params(out / "items_dev.parquet", dev.keys, predicted)
 
+	dev_charts, dev_tokens = [charts[i] for i in dev.rows], [tokens[i] for i in dev.rows]
 	variants = {
 		"unknown_judgment": predict(model, dev_data.inputs, scaler, budget, judgment_unknown=True),
 		"mirrored": predict(model, [mirrored[i] for i in dev.rows], scaler, budget),
-		"od_minus": predict(model, shifted_od(tokens, dev.rows, -1), scaler, budget),
-		"od_plus": predict(model, shifted_od(tokens, dev.rows, 1), scaler, budget),
+		"od_minus": predict(model, shifted_od(dev_charts, dev_tokens, -1, patched), scaler, budget),
+		"od_plus": predict(model, shifted_od(dev_charts, dev_tokens, 1, patched), scaler, budget),
 	}
 	checks: dict[str, float] = {}
 
@@ -288,7 +291,7 @@ def train_encoder(
 		write_item_params(out / f"items_dev_{name}.parquet", dev.keys, variant)
 		checks |= differences(name, variant, predicted)
 
-	checks |= dev_rates(out, model, scaler, budget, dev, charts)
+	checks |= dev_rates(out, model, scaler, budget, dev, dev_charts)
 	torch.save(
 		{
 			"model": model.state_dict(),
@@ -319,26 +322,38 @@ def train_encoder(
 
 
 def encoder_start(
-	cfg: DictConfig, train_inputs: list[LayoutInput]
+	cfg: DictConfig, train_inputs: Sequence[ChartInputs]
 ) -> tuple[Scaler, EncoderConfig, dict[str, torch.Tensor] | None]:
 	"""The input scaler, the encoder's config and its pretrained weights, if any."""
+	config = EncoderConfig(**cfg.model.encoder)
 	given = None
 	if cfg.scaler is not None:
 		given = Scaler.from_dict(torch.load(cfg.scaler, weights_only=True))
 
 	if cfg.model.pretrained is None:
-		scaler = given if given is not None else Scaler.fit(train_inputs)
-		return scaler, EncoderConfig(**cfg.model.encoder), None
+		if given is not None:
+			return given, config, None
+		if config.patched:
+			raise ValueError(f"{config.input_format} needs scaler=<scaler.pt of a corpus>")
+
+		events = [chart for chart in train_inputs if not isinstance(chart, PatchChart)]
+		return Scaler.fit(x for chart in events for x in chart), config, None
 
 	checkpoint = torch.load(cfg.model.pretrained, weights_only=True)
+	pretrained = EncoderConfig(**checkpoint["config"])
 	scaler = Scaler.from_dict(checkpoint["scaler"])
+
+	if pretrained.input_format != config.input_format:
+		raise ValueError(
+			f"{cfg.model.pretrained} reads {pretrained.input_format}, not {config.input_format}"
+		)
 
 	if given is not None and given.digest() != scaler.digest():
 		raise ValueError(
 			f"{cfg.scaler} is not the scaler {cfg.model.pretrained} was pretrained with"
 		)
 
-	return scaler, EncoderConfig(**checkpoint["config"]), checkpoint["encoder"]
+	return scaler, pretrained, checkpoint["encoder"]
 
 
 def train_stats(
@@ -394,17 +409,13 @@ def item_init(posterior: Posterior) -> ItemInit:
 	return ItemInit((a1, a2, a3), beta, float(np.median(np.log(psi["sigma"].to_numpy()))))
 
 
-def inputs_of(tokens: ChartTokens) -> list[LayoutInput]:
-	"""Layout inputs of a chart under every layout of its lane count."""
-	return [layout_input(tokens, m) for m in layouts(tokens.lanes)]
+def shifted_od(
+	charts: list[Chart], tokens: list[ChartTokens], points: int, patched: bool
+) -> Sequence[ChartInputs]:
+	"""Inputs of `charts` with an osu!mania judgment `points` OD higher (narrower windows)."""
+	shifted = []
 
-
-def shifted_od(tokens: list[ChartTokens], rows: np.ndarray, points: int) -> Charts:
-	"""Inputs of `rows` with an osu!mania judgment `points` OD higher (narrower windows)."""
-	charts = []
-
-	for i in rows:
-		t = tokens[i]
+	for t in tokens:
 		if t.judgment is not None:
 			windows = t.judgment[:, 0].copy()
 			windows[1:] -= OD_STEP_MS * points
@@ -412,9 +423,9 @@ def shifted_od(tokens: list[ChartTokens], rows: np.ndarray, points: int) -> Char
 			judgment = np.column_stack([np.maximum.accumulate(windows), t.judgment[:, 1]])
 			t = replace(t, judgment=judgment)
 
-		charts.append(inputs_of(t))
+		shifted.append(t)
 
-	return charts
+	return chart_inputs(charts, shifted, patched)
 
 
 def dev_rates(
@@ -422,17 +433,16 @@ def dev_rates(
 ) -> dict[str, float]:
 	"""Every dev NM beatmap at every rate group, written to dev_rates.parquet."""
 	beatmaps = dev.table["beatmap_id"].to_numpy()
-	keys, inputs = [], []
+	keys, played = [], []
 
 	for k in np.flatnonzero(dev.table["rate_group"].to_numpy() == "NM"):
-		chart = charts[dev.rows[k]]
+		chart = charts[k]
 
 		for group, rate in RATE_GROUP_RATES.items():
-			scaled = chart if rate == 1.0 else scale_rate(chart, rate).chart
-
 			keys.append((int(beatmaps[k]), group))
-			inputs.append(inputs_of(tokenize(scaled)))
+			played.append(chart if rate == 1.0 else scale_rate(chart, rate).chart)
 
+	inputs = chart_inputs(played, [tokenize(c) for c in played], model.encoder.config.patched)
 	predicted = predict(model, inputs, scaler, budget)
 	table = pl.DataFrame(keys, schema=["beatmap_id", "rate_group"], orient="row")
 	write_item_params(out / "dev_rates.parquet", table, predicted)

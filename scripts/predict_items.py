@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Annotated
 
 import numpy as np
-import polars as pl
 import torch
 import typer
 from omegaconf import OmegaConf
@@ -19,9 +18,8 @@ from vsrgrating.config import compose_config
 from vsrgrating.encoder.inputs import (
 	STATS_FEATURES,
 	ChartTokens,
+	chart_inputs,
 	chart_stats,
-	layout_input,
-	layouts,
 	tokenize,
 )
 from vsrgrating.encoder.network import (
@@ -56,7 +54,10 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 	posterior = load_posterior(Path(source.posterior_run))
 	split_dir = Path(source.split_root) / posterior.dataset_name / posterior.tags["dataset_hash"]
 	items = load_items(posterior, split_dir, Path(source.charts_root), (str(cfg.part),))
-	tokens = read_tokens(Path(source.charts_root), items.table)
+
+	charts_root = Path(source.charts_root)
+	charts = [load_chart(charts_root, row)[0] for row in items.table.iter_rows(named=True)]
+	tokens = [tokenize(chart) for chart in charts]
 
 	tags = {
 		"model_run": str(model_run),
@@ -71,8 +72,8 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 	else:
 		model, scaler = load_model(model_run, device)
 		tags["scaler_digest"] = scaler.digest()
-		charts = [[layout_input(t, m) for m in layouts(t.lanes)] for t in tokens]
-		predicted = predict(model, charts, scaler, source.fit.token_budget)
+		inputs = chart_inputs(charts, tokens, model.encoder.config.patched)
+		predicted = predict(model, inputs, scaler, source.fit.token_budget)
 
 	with run_output(cfg, overrides, label) as out:
 		write_item_params(
@@ -86,11 +87,6 @@ def main(overrides: Annotated[list[str] | None, typer.Argument()] = None) -> Non
 			"runtime_s": time.perf_counter() - start,
 		}
 		write_metrics(out, tags, metrics, {})
-
-
-def read_tokens(charts_root: Path, table: pl.DataFrame) -> list[ChartTokens]:
-	"""Every item's chart as played."""
-	return [tokenize(load_chart(charts_root, row)[0]) for row in table.iter_rows(named=True)]
 
 
 def load_model(model_run: Path, device: torch.device) -> tuple[ChartItemModel, Scaler]:

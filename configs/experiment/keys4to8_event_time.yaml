@@ -1,0 +1,9 @@
+# @package _global_
+name: keys4to8_event_time
+scaler: data/pretrain/osu_ranked/f810ff14191e/scaler.pt
+model:
+  kind: encoder
+  encoder:
+    input_format: event_time
+fit:
+  patience: 60

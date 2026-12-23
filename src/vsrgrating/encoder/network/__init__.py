@@ -15,6 +15,7 @@ from .objective import BOUNDARY_NODES, expected_log_k, log_expected_k
 from .scaling import Scaler, VectorScaler
 from .training import (
 	CellTensors,
+	ChartInputs,
 	FitConfig,
 	FitResult,
 	StatsFitResult,
@@ -31,6 +32,7 @@ __all__ = [
 	"BOUNDARY_NODES",
 	"CellTensors",
 	"ChartEncoder",
+	"ChartInputs",
 	"ChartItemModel",
 	"EncodedLayout",
 	"EncoderConfig",
